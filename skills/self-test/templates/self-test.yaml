@@ -1,0 +1,34 @@
+name: <feature-name>
+
+objective:
+  - <one-sentence user-visible goal>
+
+invariants:
+  - <what must ALWAYS be true>
+  - <e.g. amount > 0>
+  - <e.g. successful order returns 201>
+
+constraints:
+  - no production database
+  - no real payment provider
+  - use test credentials only
+
+test_levels:
+  - unit
+  - integration
+  - api
+  - e2e   # remove if not a user-journey feature
+
+adversarial_cases:
+  - empty input
+  - null
+  - zero
+  - negative
+  - duplicate
+  - missing auth
+
+evidence_required:
+  - exit code
+  - HTTP status
+  - assertion result
+  - browser screenshot   # if e2e
