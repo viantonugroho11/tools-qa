@@ -1,0 +1,140 @@
+name: security-pass
+description: |
+  Auth, authorization, injection, secret, rate-limit, and CVE checks
+  against a running app. Complements the security-review playbook.
+
+inputs:
+  workspace: { type: string }
+  start_command: { type: string }
+  app_port: { type: number }
+  health_url: { type: string }
+  protected_endpoint:
+    type: string
+    description: URL of an endpoint that requires auth
+  token_user_a: { type: string }
+  token_user_b: { type: string }
+  user_a_resource_url: { type: string }
+  cve_scan_command:
+    type: string
+    default: "npm audit --production --json"
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: app
+    tool: program_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.start_command}
+      port: ${inputs.app_port}
+      healthcheck: ${inputs.health_url}
+      timeout_seconds: 60
+    capture: { process_id: process_id }
+
+  - id: no_token
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: ${inputs.protected_endpoint}
+    capture: { r: . }
+
+  - id: assert_401
+    tool: assert
+    args:
+      kind: http_status
+      actual: ${no_token.r.status}
+      expected: 401
+
+  - id: bogus_token
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: ${inputs.protected_endpoint}
+      headers: { Authorization: "Bearer not-a-real-token" }
+    capture: { r: . }
+
+  - id: assert_bogus_401
+    tool: assert
+    args:
+      kind: http_status
+      actual: ${bogus_token.r.status}
+      expected: 401
+
+  - id: idor
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: ${inputs.user_a_resource_url}
+      headers: { Authorization: "Bearer ${inputs.token_user_b}" }
+    capture: { r: . }
+
+  - id: assert_idor_denied
+    tool: assert
+    args:
+      kind: matches
+      actual: ${idor.r.status}
+      expected: "^(403|404)$"
+
+  - id: sql_injection
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: "${inputs.protected_endpoint}?q=' OR '1'='1"
+      headers: { Authorization: "Bearer ${inputs.token_user_a}" }
+    capture: { r: . }
+
+  - id: assert_no_sql_leak
+    tool: assert
+    args:
+      kind: stdout_not_contains
+      actual: ${sql_injection.r.body}
+      expected: "syntax error"
+
+  - id: cve_scan
+    tool: command_run
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.cve_scan_command}
+      timeout_seconds: 300
+    capture: { audit: . }
+
+  - id: stop
+    tool: program_stop
+    depends_on: [assert_no_sql_leak, cve_scan]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      process_id: ${app.process_id}
+
+  - id: final
+    tool: report
+    depends_on: [stop]
+    args:
+      results: []
+      evidence:
+        - ${no_token.r}
+        - ${bogus_token.r}
+        - ${idor.r}
+        - ${sql_injection.r}
+        - ${cve_scan.audit}
+      notes: |
+        Security pass. Manual review still required for XSS/CSRF (browser),
+        rate limiting (fan-out), and business-logic authorization gaps.
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

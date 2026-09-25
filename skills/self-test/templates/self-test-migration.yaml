@@ -1,0 +1,32 @@
+name: <migration-slug>
+
+objective:
+  - <schema change, e.g. "add status column to orders">
+
+invariants:
+  - `up` applies cleanly on fresh DB
+  - `down` reverts cleanly
+  - `up` after `down` produces the same schema as the first `up`
+  - existing data preserved (row count unchanged pre/post)
+  - default values backfilled where declared
+  - indices / constraints present as declared
+
+constraints:
+  - test DB only (name ends with _test)
+  - no manual SQL in production
+  - migration is idempotent-safe under retry
+
+test_levels:
+  - unit           # migration file parses / syntax
+  - integration    # up / down / up round-trip
+
+adversarial_cases:
+  - migration on empty table
+  - migration on table with 100k rows
+  - concurrent writes during migration (if supported by engine)
+  - re-running the same migration is a no-op or refuses cleanly
+
+evidence_required:
+  - migration exit_code 0 for each of up / down / up
+  - db_query on information_schema (or engine equivalent) confirming column / index
+  - row count assertion: before == after

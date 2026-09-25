@@ -1,0 +1,40 @@
+name: <endpoint-slug>
+
+objective:
+  - <authenticated user can do X via HTTP>
+
+invariants:
+  - success returns <status> and matches <schema>
+  - invalid input returns 400 with a specific error code
+  - unauthenticated returns 401
+  - unauthorized (wrong user/role) returns 403
+  - side effect visible in DB (row created / updated)
+
+constraints:
+  - test DB only (database name ends with _test)
+  - no real payment provider / no external HTTP calls
+  - test credentials only
+
+test_levels:
+  - unit
+  - integration
+  - api
+
+adversarial_cases:
+  - missing required field
+  - wrong type (string where number expected)
+  - amount / quantity = 0
+  - amount / quantity < 0
+  - amount / quantity = MAX_SAFE_INTEGER
+  - invalid UUID / malformed IDs
+  - missing Authorization header
+  - expired token
+  - other user's token
+  - duplicate idempotency key
+  - malformed JSON body
+
+evidence_required:
+  - http_status assertion for happy path
+  - http_status assertion for each adversarial case
+  - json_path assertion on response body shape
+  - db_query (or equivalent) confirming persisted state

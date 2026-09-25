@@ -1,0 +1,95 @@
+name: upgrade-dep
+description: |
+  Upgrade a dependency: baseline green → bump → typecheck → tests → smoke.
+
+inputs:
+  workspace: { type: string }
+  baseline_command: { type: string }
+  typecheck_command: { type: string }
+  install_command:
+    type: string
+    description: e.g. "pnpm up react@latest"
+  smoke_start: { type: string, default: "" }
+  smoke_port: { type: number, default: 0 }
+  smoke_health: { type: string, default: "" }
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: baseline
+    tool: test_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.baseline_command}
+      timeout_seconds: 600
+    capture: { pre: . }
+
+  - id: baseline_green
+    tool: assert
+    args: { kind: equals, actual: ${baseline.pre.status}, expected: passed }
+
+  - id: bump
+    tool: command_run
+    depends_on: [baseline_green]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.install_command}
+      timeout_seconds: 300
+
+  - id: typecheck
+    tool: command_run
+    depends_on: [bump]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.typecheck_command}
+      timeout_seconds: 300
+    capture: { tc: . }
+
+  - id: tests_after_bump
+    tool: test_run
+    depends_on: [typecheck]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.baseline_command}
+      timeout_seconds: 600
+    capture: { post: . }
+
+  - id: smoke_boot
+    tool: program_run
+    depends_on: [tests_after_bump]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.smoke_start}
+      port: ${inputs.smoke_port}
+      healthcheck: ${inputs.smoke_health}
+      timeout_seconds: 60
+    capture: { proc: process_id }
+
+  - id: smoke_stop
+    tool: program_stop
+    depends_on: [smoke_boot]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      process_id: ${smoke_boot.proc}
+
+  - id: final
+    tool: report
+    depends_on: [smoke_stop, tests_after_bump]
+    args:
+      results:
+        - ${baseline.pre}
+        - ${tests_after_bump.post}
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

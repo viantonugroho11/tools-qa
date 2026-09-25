@@ -1,0 +1,106 @@
+name: api-only
+description: |
+  Verify an API change: unit + integration + api requests + assertions.
+  No browser. Use when the change is server-side only.
+
+inputs:
+  workspace: { type: string }
+  compose_service: { type: string, default: postgres }
+  start_command: { type: string }
+  app_port: { type: number }
+  health_url: { type: string }
+  unit_command: { type: string }
+  integration_command: { type: string, default: "" }
+  endpoint_method: { type: string, default: POST }
+  endpoint_url: { type: string }
+  endpoint_body: { type: string, default: "{}" }
+  expected_status: { type: number, default: 200 }
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: deps
+    tool: service_start
+    args:
+      sandbox_id: ${create.sandbox_id}
+      name: ${inputs.compose_service}
+      kind: compose
+      composeService: ${inputs.compose_service}
+
+  - id: app
+    tool: program_run
+    depends_on: [deps]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.start_command}
+      port: ${inputs.app_port}
+      healthcheck: ${inputs.health_url}
+      timeout_seconds: 60
+    capture: { process_id: process_id }
+
+  - id: unit
+    tool: test_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.unit_command}
+    capture: { test_result: . }
+
+  - id: integration
+    tool: test_run
+    on_error: continue
+    depends_on: [deps]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: integration
+      command: ${inputs.integration_command}
+    capture: { test_result: . }
+
+  - id: happy
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: ${inputs.endpoint_method}
+      url: ${inputs.endpoint_url}
+      body: ${inputs.endpoint_body}
+    capture: { response: . }
+
+  - id: happy_status
+    tool: assert
+    args:
+      kind: http_status
+      actual: ${happy.response.status}
+      expected: ${inputs.expected_status}
+
+  - id: stop_app
+    tool: program_stop
+    depends_on: [happy_status]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      process_id: ${app.process_id}
+
+  - id: stop_deps
+    tool: service_stop
+    depends_on: [stop_app]
+    args: { sandbox_id: ${create.sandbox_id}, name: ${inputs.compose_service} }
+
+  - id: final
+    tool: report
+    depends_on: [stop_deps]
+    args:
+      results:
+        - ${unit.test_result}
+        - ${integration.test_result}
+      evidence:
+        - ${happy.response}
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

@@ -1,0 +1,27 @@
+name: fix-<bug-slug>
+
+objective:
+  - <the incorrect behavior is corrected>
+
+invariants:
+  - <precise assertion of the correct behavior>
+  - no previously-passing test now fails
+
+constraints:
+  - test DB only
+  - no scope expansion beyond the fix
+
+test_levels:
+  - unit
+  - <api / integration / e2e as needed for reproducibility>
+
+regression_test_must_exist: true   # write a failing test FIRST, then fix
+
+adversarial_cases:
+  - the exact input that triggered the bug
+  - nearby inputs (off-by-one, boundary)
+
+evidence_required:
+  - a test file exists that fails before the fix (record this in the run log)
+  - the same test passes after the fix
+  - regression suite green

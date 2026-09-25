@@ -118,3 +118,52 @@ If any level was skipped, mark it `NOT_RUN` with a reason, and set the final sta
 3. No production access. `checkProductionUrl` rejects prod hostnames by default; do not override.
 4. One iteration = one change. Trace the failure, patch, rerun, note what changed.
 5. Distinguish PASS / FAIL / NOT_RUN / BLOCKED / UNKNOWN in every report you give the user.
+
+## Reference index
+
+Deep dives, loaded on demand:
+
+- **Strategy** — [`references/test-strategy.md`](references/test-strategy.md), [`references/level-selection.md`](references/level-selection.md), [`references/test-contract.md`](references/test-contract.md)
+- **Execution** — [`references/tool-cookbook.md`](references/tool-cookbook.md), [`references/framework-adapters.md`](references/framework-adapters.md), [`references/environment.md`](references/environment.md)
+- **Kinds of testing** — [`references/e2e-testing.md`](references/e2e-testing.md), [`references/security-testing.md`](references/security-testing.md), [`references/performance-testing.md`](references/performance-testing.md), [`references/db-testing.md`](references/db-testing.md), [`references/adversarial-testing.md`](references/adversarial-testing.md), [`references/regression-testing.md`](references/regression-testing.md), [`references/regression-scope.md`](references/regression-scope.md)
+- **Evidence & debugging** — [`references/evidence.md`](references/evidence.md), [`references/failure-analysis.md`](references/failure-analysis.md), [`references/browser-debugging.md`](references/browser-debugging.md), [`references/nondeterminism.md`](references/nondeterminism.md)
+- **Discipline** — [`references/anti-patterns.md`](references/anti-patterns.md), [`references/scope-discipline.md`](references/scope-discipline.md), [`references/exit-criteria.md`](references/exit-criteria.md), [`references/output-style.md`](references/output-style.md), [`references/reporting.md`](references/reporting.md)
+- **Failure modes** — [`references/tool-not-available.md`](references/tool-not-available.md), [`references/human-escalation.md`](references/human-escalation.md), [`references/memory-hooks.md`](references/memory-hooks.md)
+
+## Checklists
+
+- Before you start: [`checklists/pre-run.md`](checklists/pre-run.md)
+- Before you finish: [`checklists/post-run.md`](checklists/post-run.md)
+- Handing off / opening a PR: [`checklists/handoff.md`](checklists/handoff.md)
+
+## Playbooks (task-shape → steps)
+
+- [`playbooks/new-endpoint.md`](playbooks/new-endpoint.md) — add / modify HTTP endpoint
+- [`playbooks/bug-repro.md`](playbooks/bug-repro.md) — reproduce-first bug fix
+- [`playbooks/refactor.md`](playbooks/refactor.md) — behavior-preserving change
+- [`playbooks/upgrade-dep.md`](playbooks/upgrade-dep.md) — bump a dependency
+- [`playbooks/investigate-flake.md`](playbooks/investigate-flake.md) — chase intermittent failure
+- [`playbooks/security-review.md`](playbooks/security-review.md) — auth / authz / injection / secrets
+
+## Contract templates
+
+- [`templates/self-test.yaml`](templates/self-test.yaml) — generic
+- [`templates/self-test-endpoint.yaml`](templates/self-test-endpoint.yaml) — API endpoint
+- [`templates/self-test-ui-flow.yaml`](templates/self-test-ui-flow.yaml) — browser journey
+- [`templates/self-test-migration.yaml`](templates/self-test-migration.yaml) — DB migration
+- [`templates/self-test-bugfix.yaml`](templates/self-test-bugfix.yaml) — bugfix (reproduce-first)
+- [`templates/report.md`](templates/report.md) — final message shape
+- [`templates/failure-analysis.md`](templates/failure-analysis.md) — triage note
+
+## Workflows (declarative plans)
+
+See [`workflows/README.md`](workflows/README.md) for the format. Ready-made:
+
+- [`workflows/full-verification.yaml`](workflows/full-verification.yaml)
+- [`workflows/api-only.yaml`](workflows/api-only.yaml)
+- [`workflows/bugfix.yaml`](workflows/bugfix.yaml)
+- [`workflows/refactor.yaml`](workflows/refactor.yaml)
+- [`workflows/upgrade-dep.yaml`](workflows/upgrade-dep.yaml)
+- [`workflows/security-pass.yaml`](workflows/security-pass.yaml)
+- [`workflows/flake-hunt.yaml`](workflows/flake-hunt.yaml)
+- [`workflows/ci-mirror.yaml`](workflows/ci-mirror.yaml)

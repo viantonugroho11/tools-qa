@@ -1,0 +1,37 @@
+name: <flow-slug>
+
+objective:
+  - <one-sentence user journey, e.g. "registered user reaches dashboard after login">
+
+invariants:
+  - final DOM contains [data-testid=<expected>]
+  - URL after flow matches <expected>
+  - no console error at load
+  - session cookie flags: HttpOnly, Secure, SameSite
+
+constraints:
+  - use test credentials only
+  - no real payment provider
+
+test_levels:
+  - unit
+  - integration
+  - api
+  - e2e
+
+adversarial_cases:
+  - wrong password
+  - empty required fields
+  - expired session cookie
+  - direct URL access without prior login
+  - double-submit form
+  - refresh mid-flow
+  - network offline mid-request
+
+evidence_required:
+  - browser_run status: "passed"
+  - screenshot of final state
+  - assert_visible on target selector
+  - assert_url on final route
+  - console_messages contains no "error"
+  - trace zip attached

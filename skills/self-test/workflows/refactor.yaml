@@ -1,0 +1,84 @@
+name: refactor
+description: |
+  Behavior-preserving refactor. Establish baseline, apply refactor
+  (outside workflow), rerun same test set, assert results identical.
+
+inputs:
+  workspace: { type: string }
+  baseline_command:
+    type: string
+    description: full test suite that CI runs
+  characterization_command:
+    type: string
+    default: ""
+    description: (optional) additional characterization tests pinning current output
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: baseline
+    tool: test_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.baseline_command}
+      timeout_seconds: 600
+    capture: { pre: . }
+
+  - id: assert_baseline_green
+    tool: assert
+    args:
+      kind: equals
+      actual: ${baseline.pre.status}
+      expected: passed
+    # If this fails, do NOT refactor. Fix the pre-existing failures first.
+
+  - id: characterize
+    tool: test_run
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.characterization_command}
+    capture: { chars: . }
+
+  # Apply refactor here — file edits, outside the workflow.
+
+  - id: after
+    tool: test_run
+    depends_on: [assert_baseline_green]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.baseline_command}
+      timeout_seconds: 600
+    capture: { post: . }
+
+  - id: assert_still_green
+    tool: assert
+    args:
+      kind: equals
+      actual: ${after.post.status}
+      expected: passed
+
+  - id: final
+    tool: report
+    depends_on: [assert_still_green]
+    args:
+      results:
+        - ${baseline.pre}
+        - ${characterize.chars}
+        - ${after.post}
+      notes: |
+        Refactor: behavior preserved.
+        Baseline: ${baseline.pre.status}. Post: ${after.post.status}.
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

@@ -1,0 +1,45 @@
+name: ci-mirror
+description: |
+  Mirror the exact steps the repo's CI runs, so a local green run
+  correlates 1:1 with a CI green run. Use before opening a PR.
+
+inputs:
+  workspace: { type: string }
+  ci_steps:
+    type: array
+    description: |
+      Ordered list of { name, command, timeout_seconds } — one entry per
+      step in the CI workflow. Names are used verbatim in the report.
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  # The runner is expected to expand this into N steps, one per ci_steps entry.
+  - id: ci_step
+    for_each: ${inputs.ci_steps}
+    tool: command_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${item.command}
+      timeout_seconds: ${item.timeout_seconds}
+    capture: { results: . }
+
+  - id: final
+    tool: report
+    depends_on: [ci_step]
+    args:
+      results: ${ci_step.results[*]}
+      notes: |
+        Each entry corresponds 1:1 with a CI step. A step that failed
+        locally will fail in CI. A step marked NOT_RUN was skipped here
+        and must be run in CI or before merge.
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

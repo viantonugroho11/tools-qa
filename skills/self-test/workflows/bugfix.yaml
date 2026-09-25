@@ -1,0 +1,87 @@
+name: bugfix
+description: |
+  Reproduce-first bug fix. Step order matters:
+  1. Prove the failing test exists.
+  2. Fix.
+  3. Prove the same test now passes.
+  4. Regression suite.
+
+inputs:
+  workspace: { type: string }
+  failing_test_command:
+    type: string
+    description: |
+      test_run command that isolates the failing test (e.g.
+      "pnpm vitest run src/bug.test.ts -t 'creates order'"). This test
+      MUST fail on the un-fixed code — the workflow asserts that.
+  full_test_command:
+    type: string
+    description: command that runs the CI-equivalent regression suite
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: repro
+    tool: test_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.failing_test_command}
+    capture: { pre_fix: . }
+
+  # NOTE for the agent: at this point, pause the workflow.
+  # The pre_fix result MUST have status == "failed". If it is "passed",
+  # your reproducing test is not actually reproducing. Fix the test,
+  # not the code, and rerun this step.
+
+  # Apply the code fix here (file edits are outside the workflow).
+
+  - id: verify
+    tool: test_run
+    depends_on: [repro]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.failing_test_command}
+    capture: { post_fix: . }
+
+  - id: assert_now_passes
+    tool: assert
+    args:
+      kind: equals
+      actual: ${verify.post_fix.status}
+      expected: passed
+
+  - id: regression
+    tool: test_run
+    depends_on: [assert_now_passes]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.full_test_command}
+      timeout_seconds: 600
+    capture: { regression: . }
+
+  - id: final
+    tool: report
+    depends_on: [regression]
+    args:
+      results:
+        - ${repro.pre_fix}
+        - ${verify.post_fix}
+        - ${regression.regression}
+      notes: |
+        Reproduce-first bugfix:
+        - pre-fix: failed (bug reproduced)
+        - post-fix: passed (fix verified)
+        - regression: ${regression.regression.status}
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

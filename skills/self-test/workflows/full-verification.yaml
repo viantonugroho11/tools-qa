@@ -1,0 +1,158 @@
+name: full-verification
+description: |
+  End-to-end verification ladder: detect, sandbox, services, app, unit,
+  integration, api, e2e, regression, report. Use for changes that touch
+  a user journey.
+
+inputs:
+  workspace:
+    type: string
+    description: absolute path of the project workspace
+  compose_service:
+    type: string
+    default: postgres
+    description: name of the primary dependency in docker-compose.yml
+  start_command:
+    type: string
+    description: command that starts the app, e.g. "pnpm start"
+  app_port:
+    type: number
+    description: port the app listens on
+  health_url:
+    type: string
+    description: healthcheck URL, e.g. http://localhost:3000/health
+  unit_command:
+    type: string
+    description: command that runs unit tests
+  integration_command:
+    type: string
+    default: ""
+    description: command that runs integration tests (empty to skip)
+  base_url:
+    type: string
+    description: base URL for browser_run, e.g. http://localhost:3000
+
+steps:
+  - id: detect
+    tool: project_detect
+    args:
+      workspace: ${inputs.workspace}
+
+  - id: create
+    tool: sandbox_create
+    args:
+      workspace: ${inputs.workspace}
+    capture:
+      sandbox_id: sandbox_id
+
+  - id: start_deps
+    tool: service_start
+    depends_on: [create]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      name: ${inputs.compose_service}
+      kind: compose
+      composeService: ${inputs.compose_service}
+      timeout_seconds: 120
+
+  - id: start_app
+    tool: program_run
+    depends_on: [start_deps]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.start_command}
+      port: ${inputs.app_port}
+      healthcheck: ${inputs.health_url}
+      timeout_seconds: 60
+    capture:
+      process_id: process_id
+
+  - id: unit
+    tool: test_run
+    depends_on: [create]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.unit_command}
+      timeout_seconds: 300
+    capture:
+      test_result: .
+
+  - id: integration
+    tool: test_run
+    depends_on: [start_deps]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: integration
+      command: ${inputs.integration_command}
+      timeout_seconds: 300
+    capture:
+      test_result: .
+
+  - id: api_health
+    tool: http_request
+    depends_on: [start_app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: ${inputs.health_url}
+    capture:
+      evidence: .
+
+  - id: assert_health
+    tool: assert
+    depends_on: [api_health]
+    args:
+      kind: http_status
+      actual: ${api_health.status}
+      expected: 200
+
+  - id: e2e_smoke
+    tool: browser_run
+    depends_on: [start_app]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      base_url: ${inputs.base_url}
+      trace: true
+      steps:
+        - action: goto
+          url: /
+        - action: screenshot
+          name: home
+    capture:
+      test_result: .
+
+  - id: stop_app
+    tool: program_stop
+    depends_on: [e2e_smoke, api_health]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      process_id: ${start_app.process_id}
+
+  - id: stop_deps
+    tool: service_stop
+    depends_on: [stop_app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      name: ${inputs.compose_service}
+
+  - id: final
+    tool: report
+    depends_on: [unit, integration, e2e_smoke, assert_health]
+    args:
+      results:
+        - ${unit.test_result}
+        - ${integration.test_result}
+        - ${e2e_smoke.test_result}
+      evidence:
+        - ${api_health.evidence}
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args:
+      sandbox_id: ${create.sandbox_id}
+
+final_report: ${final}

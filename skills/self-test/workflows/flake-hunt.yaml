@@ -1,0 +1,50 @@
+name: flake-hunt
+description: |
+  Run a suspected flaky test N times, report pass rate. Once the
+  MCP flake-detector primitive lands (roadmap 3.1) this collapses
+  into a single call.
+
+inputs:
+  workspace: { type: string }
+  test_command:
+    type: string
+    description: command that runs the suspect test in isolation
+  runs:
+    type: number
+    default: 10
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  # NOTE: this workflow assumes the runner expands the following step
+  # ${inputs.runs} times. Each iteration MUST be a separate MCP call
+  # with its own captured result — do not batch, do not summarize.
+  - id: run
+    for: 1..${inputs.runs}
+    tool: test_run
+    args:
+      sandbox_id: ${create.sandbox_id}
+      type: unit
+      command: ${inputs.test_command}
+    capture:
+      results: .
+
+  - id: final
+    tool: report
+    depends_on: [run]
+    args:
+      results: ${run.results[*]}
+      notes: |
+        Flake hunt: ${inputs.runs} runs. Pass rate must be reported
+        alongside — a single-pass at the end does NOT overwrite an
+        earlier failure. Human interpretation required.
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [final]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}
