@@ -4,6 +4,16 @@
   "private": true,
   "type": "module",
   "main": "dist/server.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
   "bin": {
     "ai-self-test-mcp": "dist/server.js"
   },

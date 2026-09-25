@@ -33,6 +33,12 @@ import { httpRequest, HttpRequestInputSchema } from "./tools/http-request.js";
 import { browserRun, BrowserRunInputSchema } from "./tools/browser-run.js";
 import { assertTool, AssertToolInputSchema } from "./tools/assert.js";
 import { report, ReportInputSchema } from "./tools/report.js";
+import { testDiscover, TestDiscoverInputSchema } from "./tools/test-discover.js";
+import { fileAssert, FileAssertInputSchema } from "./tools/file-assert.js";
+import { logSearch, LogSearchInputSchema } from "./tools/log-search.js";
+import { dbQuery, DbQueryInputSchema } from "./tools/db-query.js";
+import { coverageReport, CoverageReportInputSchema } from "./tools/coverage-report.js";
+import { browserInstall, BrowserInstallInputSchema } from "./tools/browser-install.js";
 
 const cfg = loadConfig();
 
@@ -127,6 +133,42 @@ const tools: ToolDef<z.ZodTypeAny>[] = [
     description: "Aggregate TestResult[] into a final report with summary, failures, artifacts.",
     schema: ReportInputSchema,
     handler: report,
+  },
+  {
+    name: "test_discover",
+    description: "Enumerate test files for the detected (or specified) framework; returns file list + filter example.",
+    schema: TestDiscoverInputSchema,
+    handler: testDiscover,
+  },
+  {
+    name: "file_assert",
+    description: "Assert file exists/absent/equals/contains/matches/json_schema. Deterministic.",
+    schema: FileAssertInputSchema,
+    handler: fileAssert,
+  },
+  {
+    name: "log_search",
+    description: "Regex/substring search over a managed service's logs; returns matches with line numbers.",
+    schema: LogSearchInputSchema,
+    handler: logSearch,
+  },
+  {
+    name: "db_query",
+    description: "Run parameterized SQL against a SQLite file inside the sandbox. Refuses production-looking paths.",
+    schema: DbQueryInputSchema,
+    handler: dbQuery,
+  },
+  {
+    name: "coverage_report",
+    description: "Parse istanbul/gocover/lcov coverage output into a normalized per-file summary.",
+    schema: CoverageReportInputSchema,
+    handler: coverageReport,
+  },
+  {
+    name: "browser_install",
+    description: "Install Playwright browser binaries into the sandbox (chromium/firefox/webkit).",
+    schema: BrowserInstallInputSchema,
+    handler: browserInstall,
   },
 ];
 

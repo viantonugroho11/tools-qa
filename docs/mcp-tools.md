@@ -18,6 +18,12 @@ All tools live under `apps/mcp-server/src/tools/*.ts` and are wired in `server.t
 | `browser_run` | Playwright step DSL; screenshots, console, network, trace on failure. |
 | `assert` | Deterministic assertion evaluator. Never uses an LLM. |
 | `report` | Aggregate `TestResult[]` into summary + status (passed/failed/partially_verified). |
+| `test_discover` | Enumerate test files for the detected (or specified) framework; returns file list + filter example. |
+| `file_assert` | Assert file exists/absent/equals/contains/matches/json_schema. Deterministic. |
+| `log_search` | Regex/substring search over a managed service's logs; returns matches with line numbers. |
+| `db_query` | Parameterized SQL against a SQLite file in the sandbox. Refuses production-looking paths. |
+| `coverage_report` | Parse istanbul/gocover/lcov coverage output into a normalized per-file summary. |
+| `browser_install` | Install Playwright browser binaries into the sandbox (chromium/firefox/webkit). |
 
 ## Assertion kinds
 
@@ -52,3 +58,4 @@ Cursor / generic clients: use the same command; the transport is stdio.
 - `AI_SELF_TEST_NETWORK_MODE=none|restricted|open`
 - `AI_SELF_TEST_ALLOW_HOSTS=host1,host2`
 - `AI_SELF_TEST_ALLOW_PROD=1` (never set by default)
+- `AI_SELF_TEST_REDACT_PATTERNS=<name>::<regex>[;<name>::<regex>...]` — extra secret-redaction patterns

@@ -1,0 +1,109 @@
+import { z } from "zod";
+import path from "node:path";
+import fs from "node:fs/promises";
+import { getSandbox } from "../runtime/sandbox.js";
+
+export const CoverageReportInputSchema = z.object({
+  sandbox_id: z.string(),
+  format: z.enum(["istanbul", "gocover", "lcov"]),
+  path: z.string(),
+});
+
+export type CoverageReportInput = z.infer<typeof CoverageReportInputSchema>;
+
+interface FileCoverage {
+  path: string;
+  lines: number;
+  covered: number;
+  percent: number;
+}
+
+interface Aggregate {
+  format: string;
+  lines: number;
+  covered: number;
+  percent: number;
+  perFile: FileCoverage[];
+}
+
+function pct(covered: number, total: number): number {
+  if (!total) return 0;
+  return Math.round((covered / total) * 10000) / 100;
+}
+
+async function parseIstanbul(file: string): Promise<Aggregate> {
+  const raw = JSON.parse(await fs.readFile(file, "utf8"));
+  const perFile: FileCoverage[] = [];
+  let lines = 0;
+  let covered = 0;
+  for (const [p, entry] of Object.entries(raw as Record<string, { s: Record<string, number> }>)) {
+    const counts = Object.values(entry.s ?? {});
+    const total = counts.length;
+    const hit = counts.filter((n) => n > 0).length;
+    lines += total;
+    covered += hit;
+    perFile.push({ path: p, lines: total, covered: hit, percent: pct(hit, total) });
+  }
+  return { format: "istanbul", lines, covered, percent: pct(covered, lines), perFile };
+}
+
+async function parseGoCover(file: string): Promise<Aggregate> {
+  const raw = await fs.readFile(file, "utf8");
+  const perFileMap = new Map<string, { total: number; hit: number }>();
+  for (const line of raw.split("\n")) {
+    if (!line || line.startsWith("mode:")) continue;
+    const m = line.match(/^(\S+):\d+\.\d+,\d+\.\d+\s+(\d+)\s+(\d+)$/);
+    if (!m) continue;
+    const [, filePath, statements, hits] = m;
+    const s = Number(statements);
+    const h = Number(hits) > 0 ? s : 0;
+    const cur = perFileMap.get(filePath!) ?? { total: 0, hit: 0 };
+    cur.total += s;
+    cur.hit += h;
+    perFileMap.set(filePath!, cur);
+  }
+  const perFile: FileCoverage[] = [];
+  let lines = 0;
+  let covered = 0;
+  for (const [p, v] of perFileMap) {
+    lines += v.total;
+    covered += v.hit;
+    perFile.push({ path: p, lines: v.total, covered: v.hit, percent: pct(v.hit, v.total) });
+  }
+  return { format: "gocover", lines, covered, percent: pct(covered, lines), perFile };
+}
+
+async function parseLcov(file: string): Promise<Aggregate> {
+  const raw = await fs.readFile(file, "utf8");
+  const perFile: FileCoverage[] = [];
+  let lines = 0;
+  let covered = 0;
+  let current: { path: string; lf: number; lh: number } | null = null;
+  for (const l of raw.split("\n")) {
+    if (l.startsWith("SF:")) current = { path: l.slice(3).trim(), lf: 0, lh: 0 };
+    else if (l.startsWith("LF:") && current) current.lf = Number(l.slice(3));
+    else if (l.startsWith("LH:") && current) current.lh = Number(l.slice(3));
+    else if (l.startsWith("end_of_record") && current) {
+      perFile.push({ path: current.path, lines: current.lf, covered: current.lh, percent: pct(current.lh, current.lf) });
+      lines += current.lf;
+      covered += current.lh;
+      current = null;
+    }
+  }
+  return { format: "lcov", lines, covered, percent: pct(covered, lines), perFile };
+}
+
+export async function coverageReport(input: CoverageReportInput) {
+  const sb = getSandbox(input.sandbox_id);
+  const abs = path.isAbsolute(input.path) ? input.path : path.join(sb.spec.workspace, input.path);
+  switch (input.format) {
+    case "istanbul":
+      return parseIstanbul(abs);
+    case "gocover":
+      return parseGoCover(abs);
+    case "lcov":
+      return parseLcov(abs);
+    default:
+      throw new Error(`unknown format: ${input.format satisfies never}`);
+  }
+}

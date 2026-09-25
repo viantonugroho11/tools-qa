@@ -49,6 +49,25 @@ pnpm test:e2e           # spins up sample service, hits /orders
 pnpm dev                # run MCP server on stdio
 ```
 
+## Standalone CLI
+
+```bash
+pnpm --filter @ai-self-test/cli build
+node apps/cli/dist/index.js run examples/contracts/orders-api.yaml
+node apps/cli/dist/index.js detect .
+node apps/cli/dist/index.js doctor
+```
+
+## GitHub Action
+
+```yaml
+- uses: viantonugroho11/tools-qa@v0.2.0
+  with:
+    contract: examples/contracts/orders-api.yaml
+```
+
+Exposes the final report at `$GITHUB_STEP_SUMMARY` and the `status` output.
+
 ## MCP client config
 
 ```json

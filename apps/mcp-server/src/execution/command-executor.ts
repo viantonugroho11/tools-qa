@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import type { Sandbox } from "../runtime/sandbox.js";
 import { checkCommand } from "../security/command-policy.js";
+import { redactSecrets } from "../security/secret-redactor.js";
+import { audit } from "./audit-log.js";
 
 export interface RunResult {
   status: "passed" | "failed" | "timeout";
@@ -57,11 +59,22 @@ export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResu
       clearTimeout(timer);
       const timedOut = signal === "SIGKILL";
       const durationMs = Date.now() - started;
-      resolve({
-        status: timedOut ? "timeout" : code === 0 ? "passed" : "failed",
+      const redactedOut = redactSecrets(truncate(stdout));
+      const redactedErr = redactSecrets(truncate(stderr));
+      const status = timedOut ? "timeout" : code === 0 ? "passed" : "failed";
+      audit(sb, {
+        kind: "command_run",
+        command: opts.command,
+        status,
         exitCode: code,
-        stdout: truncate(stdout),
-        stderr: truncate(stderr),
+        durationMs,
+        redactionHits: { ...redactedOut.hits, ...redactedErr.hits },
+      });
+      resolve({
+        status,
+        exitCode: code,
+        stdout: redactedOut.output,
+        stderr: redactedErr.output,
         durationMs,
         timedOut,
       });

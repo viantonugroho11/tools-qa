@@ -1,0 +1,34 @@
+name: orders-api
+workspace: ../node-service
+
+objective:
+  - agent can create an order via POST /orders
+
+invariants:
+  - service /health returns 200
+  - POST /orders with valid body returns 201
+  - POST /orders with negative amount returns 400
+
+steps:
+  - kind: program_start
+    command: PORT=4210 node src/server.js
+    port: 4210
+    healthcheck: http://localhost:4210/health
+    timeout_seconds: 30
+
+  - kind: http
+    method: GET
+    url: http://localhost:4210/health
+    expect_status: 200
+
+  - kind: http
+    method: POST
+    url: http://localhost:4210/orders
+    body: { product_id: "P-1", amount: 10000 }
+    expect_status: 201
+
+  - kind: http
+    method: POST
+    url: http://localhost:4210/orders
+    body: { product_id: "P-1", amount: -1 }
+    expect_status: 400

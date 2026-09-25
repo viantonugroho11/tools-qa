@@ -1,0 +1,51 @@
+name: "ai-self-test"
+description: "Run an AI self-test contract inside a sandbox and post the result."
+author: "ai-self-test"
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  contract:
+    description: "Path to the self-test contract YAML."
+    required: true
+  node-version:
+    description: "Node version to install."
+    required: false
+    default: "22"
+  fail-on-partial:
+    description: "Treat PARTIALLY_VERIFIED as a failing status."
+    required: false
+    default: "false"
+
+outputs:
+  status:
+    description: "Final report status: passed | partially_verified | failed."
+    value: ${{ steps.run.outputs.status }}
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 9
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - shell: bash
+      run: pnpm --filter @ai-self-test/mcp-server build && pnpm --filter @ai-self-test/cli build
+    - id: run
+      shell: bash
+      run: |
+        set -e
+        REPORT_JSON=$(node apps/cli/dist/index.js run "${{ inputs.contract }}")
+        STATUS=$(echo "$REPORT_JSON" | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{try{console.log(JSON.parse(s).status)}catch(e){console.log('unknown')}})")
+        echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+        echo "## AI Self-Test Report" >> "$GITHUB_STEP_SUMMARY"
+        echo '```json' >> "$GITHUB_STEP_SUMMARY"
+        echo "$REPORT_JSON" >> "$GITHUB_STEP_SUMMARY"
+        echo '```' >> "$GITHUB_STEP_SUMMARY"
+        if [ "$STATUS" = "failed" ]; then exit 1; fi
+        if [ "$STATUS" = "partially_verified" ] && [ "${{ inputs.fail-on-partial }}" = "true" ]; then exit 1; fi
