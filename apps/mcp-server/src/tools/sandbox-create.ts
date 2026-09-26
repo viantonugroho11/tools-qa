@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createSandbox } from "../runtime/sandbox.js";
 import type { ServerConfig } from "../config/config.js";
 import { mergeLimits } from "../runtime/resource-limits.js";
+import { dockerAvailable } from "../runtime/docker-runtime.js";
 
 export const SandboxCreateInputSchema = z.object({
   workspace: z.string(),
@@ -14,9 +15,15 @@ export const SandboxCreateInputSchema = z.object({
 export type SandboxCreateInput = z.infer<typeof SandboxCreateInputSchema>;
 
 export async function sandboxCreate(input: SandboxCreateInput, cfg: ServerConfig) {
+  const runtime = input.runtime ?? cfg.defaultRuntime;
+  if (runtime === "docker" && !dockerAvailable()) {
+    throw new Error(
+      "docker runtime requested but the docker daemon is unavailable. Start Docker, or use runtime: 'process'.",
+    );
+  }
   const sb = await createSandbox({
     workspace: input.workspace,
-    runtime: input.runtime ?? cfg.defaultRuntime,
+    runtime,
     network: {
       mode: input.network ?? cfg.network.mode,
       allowHosts: input.allowHosts ?? cfg.network.allowHosts,

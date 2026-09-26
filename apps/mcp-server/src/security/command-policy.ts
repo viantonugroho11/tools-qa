@@ -38,11 +38,7 @@ export function checkCommand(command: string): PolicyDecision {
   return { allowed: true };
 }
 
-const PROD_INDICATORS: RegExp[] = [
-  /\bprod(uction)?\b/i,
-  /\bprd\b/i,
-  /\bami-prod\b/i,
-];
+const PROD_INDICATORS: RegExp[] = [/\bprod(uction)?\b/i, /\bprd\b/i, /\bami-prod\b/i];
 
 export function checkProductionUrl(url: string): PolicyDecision {
   for (const p of PROD_INDICATORS) {

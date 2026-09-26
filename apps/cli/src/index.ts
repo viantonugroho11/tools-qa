@@ -109,7 +109,18 @@ async function runContract(file: string): Promise<number> {
         }
         case "assert": {
           const a = assertTool({
-            kind: (step.assert_kind as "equals" | "contains" | "http_status" | "json_path" | "matches" | "stdout_contains" | "stdout_not_contains" | "exit_code" | "json_schema" | "not_equals") ?? "equals",
+            kind:
+              (step.assert_kind as
+                | "equals"
+                | "contains"
+                | "http_status"
+                | "json_path"
+                | "matches"
+                | "stdout_contains"
+                | "stdout_not_contains"
+                | "exit_code"
+                | "json_schema"
+                | "not_equals") ?? "equals",
             actual: step.actual,
             expected: step.expected,
             path: step.path as string | undefined,
@@ -190,16 +201,22 @@ async function doctor(): Promise<number> {
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   switch (cmd) {
-    case "run":
+    case "run": {
       if (!args[0]) return usage();
-      process.exit(await runContract(args[0]));
+      const code = await runContract(args[0]);
+      process.exit(code);
+      break;
+    }
     case "detect":
       process.exit(await detect(args[0]));
+      break;
     case "doctor":
       process.exit(await doctor());
+      break;
     case "version":
-      process.stdout.write("0.2.0\n");
+      process.stdout.write("0.2.1\n");
       process.exit(0);
+      break;
     default:
       return usage();
   }

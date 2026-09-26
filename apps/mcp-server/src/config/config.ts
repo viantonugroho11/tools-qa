@@ -19,20 +19,18 @@ export type ServerConfig = z.infer<typeof ServerConfigSchema>;
 export function loadConfig(): ServerConfig {
   const raw = {
     defaultRuntime: process.env.AI_SELF_TEST_RUNTIME,
-    defaultTimeoutSeconds: process.env.AI_SELF_TEST_TIMEOUT
-      ? Number(process.env.AI_SELF_TEST_TIMEOUT)
-      : undefined,
+    defaultTimeoutSeconds: process.env.AI_SELF_TEST_TIMEOUT ? Number(process.env.AI_SELF_TEST_TIMEOUT) : undefined,
     artifactsDir: process.env.AI_SELF_TEST_ARTIFACTS_DIR,
     allowProduction: process.env.AI_SELF_TEST_ALLOW_PROD === "1",
     network: {
       mode: process.env.AI_SELF_TEST_NETWORK_MODE,
       allowHosts: process.env.AI_SELF_TEST_ALLOW_HOSTS
-        ? process.env.AI_SELF_TEST_ALLOW_HOSTS.split(",").map((h) => h.trim()).filter(Boolean)
+        ? process.env.AI_SELF_TEST_ALLOW_HOSTS.split(",")
+            .map((h) => h.trim())
+            .filter(Boolean)
         : undefined,
     },
   };
-  const cleaned = JSON.parse(
-    JSON.stringify(raw, (_, v) => (v === undefined ? undefined : v)),
-  );
+  const cleaned = JSON.parse(JSON.stringify(raw, (_, v) => (v === undefined ? undefined : v)));
   return ServerConfigSchema.parse(cleaned);
 }

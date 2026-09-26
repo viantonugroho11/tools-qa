@@ -34,7 +34,10 @@ export interface AssertionResult {
 }
 
 function jsonPath(obj: unknown, path: string): unknown {
-  const parts = path.replace(/^\$\.?/, "").split(/[.\[\]]+/).filter(Boolean);
+  const parts = path
+    .replace(/^\$\.?/, "")
+    .split(/[.[\]]+/)
+    .filter(Boolean);
   let current: unknown = obj;
   for (const part of parts) {
     if (current == null) return undefined;
@@ -71,7 +74,13 @@ export function evaluate(input: AssertionInput): AssertionResult {
     case "http_status":
     case "exit_code": {
       const passed = Number(actual) === Number(expected);
-      return { passed, kind, message: passed ? "code matches" : `expected ${expected} got ${actual}`, actual, expected };
+      return {
+        passed,
+        kind,
+        message: passed ? "code matches" : `expected ${expected} got ${actual}`,
+        actual,
+        expected,
+      };
     }
     case "stdout_contains": {
       const passed = String(actual ?? "").includes(String(expected ?? ""));
@@ -84,7 +93,13 @@ export function evaluate(input: AssertionInput): AssertionResult {
     case "json_path": {
       const value = jsonPath(actual, input.path ?? "$");
       const passed = JSON.stringify(value) === JSON.stringify(expected);
-      return { passed, kind, message: passed ? "path matches" : `path ${input.path} != expected`, actual: value, expected };
+      return {
+        passed,
+        kind,
+        message: passed ? "path matches" : `path ${input.path} != expected`,
+        actual: value,
+        expected,
+      };
     }
     case "json_schema": {
       const schema = input.schema;

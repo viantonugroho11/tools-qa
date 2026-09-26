@@ -16,3 +16,5 @@ export { logSearch } from "./tools/log-search.js";
 export { dbQuery } from "./tools/db-query.js";
 export { coverageReport } from "./tools/coverage-report.js";
 export { browserInstall } from "./tools/browser-install.js";
+export { semanticEvaluate } from "./tools/semantic-evaluate.js";
+export { kafkaProduce, kafkaConsume } from "./tools/kafka.js";

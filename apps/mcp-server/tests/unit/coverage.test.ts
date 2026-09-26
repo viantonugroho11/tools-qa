@@ -19,7 +19,9 @@ beforeAll(async () => {
   const gocover = ["mode: set", "pkg/a.go:1.1,3.2 5 3", "pkg/a.go:4.1,6.2 2 0", "pkg/b.go:1.1,2.2 1 1"].join("\n");
   await fs.writeFile(path.join(tmp, "cover.out"), gocover);
 
-  const lcov = ["SF:src/a.js", "LF:10", "LH:7", "end_of_record", "SF:src/b.js", "LF:4", "LH:4", "end_of_record"].join("\n");
+  const lcov = ["SF:src/a.js", "LF:10", "LH:7", "end_of_record", "SF:src/b.js", "LF:4", "LH:4", "end_of_record"].join(
+    "\n",
+  );
   await fs.writeFile(path.join(tmp, "lcov.info"), lcov);
 
   sb = await createSandbox({

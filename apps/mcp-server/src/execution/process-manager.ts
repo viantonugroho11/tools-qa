@@ -97,7 +97,11 @@ async function waitHealthy(url: string, timeoutSec: number): Promise<boolean> {
   return false;
 }
 
-export function getProcessLogs(sb: Sandbox, id: string, tail?: number): { stdout: string; stderr: string; status: string } {
+export function getProcessLogs(
+  sb: Sandbox,
+  id: string,
+  tail?: number,
+): { stdout: string; stderr: string; status: string } {
   const proc = sb.processes.get(id) as ManagedProcess | undefined;
   if (!proc) throw new Error(`process not found: ${id}`);
   const tailLines = (s: string, n: number) => s.split("\n").slice(-n).join("\n");

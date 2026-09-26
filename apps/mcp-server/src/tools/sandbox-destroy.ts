@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { destroySandbox, getSandbox } from "../runtime/sandbox.js";
 import { stopProcess, type ManagedProcess } from "../execution/process-manager.js";
+import { destroyContainer } from "../runtime/docker-runtime.js";
 
 export const SandboxDestroyInputSchema = z.object({ sandbox_id: z.string() });
 export type SandboxDestroyInput = z.infer<typeof SandboxDestroyInputSchema>;
@@ -23,6 +24,9 @@ export async function sandboxDestroy(input: SandboxDestroyInput) {
         /* ignore */
       }
     }
+  }
+  if (sb.spec.runtime === "docker") {
+    destroyContainer(sb);
   }
   await destroySandbox(input.sandbox_id);
   return { sandbox_id: input.sandbox_id, status: "destroyed" };

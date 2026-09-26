@@ -5,7 +5,10 @@ const PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "github_oauth", re: /\bgho_[A-Za-z0-9]{36,}\b/g },
   { name: "slack_token", re: /\bxox[abp]-[A-Za-z0-9-]{10,}\b/g },
   { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
-  { name: "private_key_block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g },
+  {
+    name: "private_key_block",
+    re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g,
+  },
   { name: "generic_bearer", re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/g },
   { name: "password_kv", re: /(password|passwd|pwd)\s*[:=]\s*['"]?[^\s'"&]{6,}['"]?/gi },
 ];

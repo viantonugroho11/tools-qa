@@ -3,6 +3,7 @@ import type { Sandbox } from "../runtime/sandbox.js";
 import { checkCommand } from "../security/command-policy.js";
 import { redactSecrets } from "../security/secret-redactor.js";
 import { audit } from "./audit-log.js";
+import { dockerExec } from "../runtime/docker-runtime.js";
 
 export interface RunResult {
   status: "passed" | "failed" | "timeout";
@@ -34,6 +35,10 @@ export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResu
   }
   const timeoutSec = opts.timeoutSeconds ?? sb.spec.limits.timeoutSeconds;
   const cwd = opts.cwd ?? sb.spec.workspace;
+
+  if (sb.spec.runtime === "docker") {
+    return runInDocker(sb, opts, timeoutSec);
+  }
 
   return new Promise<RunResult>((resolve) => {
     const started = Date.now();
@@ -91,6 +96,44 @@ export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResu
       });
     });
   });
+}
+
+async function runInDocker(sb: Sandbox, opts: RunOptions, timeoutSec: number): Promise<RunResult> {
+  const started = Date.now();
+  const env = { ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id, NODE_ENV: process.env.NODE_ENV ?? "test" };
+  try {
+    const r = await dockerExec(sb, opts.command, timeoutSec, env);
+    const durationMs = Date.now() - started;
+    const redactedOut = redactSecrets(truncate(r.stdout));
+    const redactedErr = redactSecrets(truncate(r.stderr));
+    const status = r.timedOut ? "timeout" : r.exitCode === 0 ? "passed" : "failed";
+    audit(sb, {
+      kind: "command_run",
+      runtime: "docker",
+      command: opts.command,
+      status,
+      exitCode: r.exitCode,
+      durationMs,
+      redactionHits: { ...redactedOut.hits, ...redactedErr.hits },
+    });
+    return {
+      status,
+      exitCode: r.exitCode,
+      stdout: redactedOut.output,
+      stderr: redactedErr.output,
+      durationMs,
+      timedOut: r.timedOut,
+    };
+  } catch (err) {
+    return {
+      status: "failed",
+      exitCode: -1,
+      stdout: "",
+      stderr: err instanceof Error ? err.message : String(err),
+      durationMs: Date.now() - started,
+      timedOut: false,
+    };
+  }
 }
 
 function truncate(s: string, max = 200_000): string {

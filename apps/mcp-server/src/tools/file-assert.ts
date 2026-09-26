@@ -21,9 +21,13 @@ export async function fileAssert(input: FileAssertInput) {
   const allow = isPathAllowed(abs, sb.spec.workspace);
   if (!allow.allowed) return { passed: false, kind: input.kind, message: `path denied: ${allow.reason}` };
 
-  const exists = await fs.access(abs).then(() => true).catch(() => false);
+  const exists = await fs
+    .access(abs)
+    .then(() => true)
+    .catch(() => false);
   if (input.kind === "exists") return { passed: exists, kind: input.kind, message: exists ? "exists" : "missing" };
-  if (input.kind === "not_exists") return { passed: !exists, kind: input.kind, message: !exists ? "absent" : "exists but expected absent" };
+  if (input.kind === "not_exists")
+    return { passed: !exists, kind: input.kind, message: !exists ? "absent" : "exists but expected absent" };
   if (!exists) return { passed: false, kind: input.kind, message: `file not found: ${abs}` };
 
   const content = await fs.readFile(abs, "utf8");

@@ -42,11 +42,9 @@ export async function projectDetect(input: ProjectDetectInput) {
     (await has(path.join(ws, "compose.yaml")));
   const makefile = await has(path.join(ws, "Makefile"));
   const playwrightConfig =
-    (await has(path.join(ws, "playwright.config.ts"))) ||
-    (await has(path.join(ws, "playwright.config.js")));
+    (await has(path.join(ws, "playwright.config.ts"))) || (await has(path.join(ws, "playwright.config.js")));
   const cypressConfig =
-    (await has(path.join(ws, "cypress.config.ts"))) ||
-    (await has(path.join(ws, "cypress.config.js")));
+    (await has(path.join(ws, "cypress.config.ts"))) || (await has(path.join(ws, "cypress.config.js")));
 
   const deps: Record<string, string> = {
     ...(pkg?.dependencies as Record<string, string> | undefined),

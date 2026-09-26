@@ -30,12 +30,15 @@ AI Agent → Skill (what to test) → MCP (how to test) → Sandbox → Evidence
 ## Repository layout
 
 ```
-apps/mcp-server/          # MCP server (TypeScript, Zod, MCP SDK)
-skills/self-test/         # SKILL.md + references + templates
+apps/mcp-server/          # MCP server (TypeScript, Zod, MCP SDK) + its tests
+apps/cli/                 # standalone `ai-self-test` CLI over the MCP tools
+skills/self-test/         # SKILL.md + references + templates + playbooks + workflows
 examples/node-service/    # sample Node HTTP service used by integration+e2e
+examples/go-service/      # sample Go HTTP service used by e2e
+examples/web-app/         # sample static /login → /dashboard app for browser_run
+examples/contracts/       # sample CLI contracts
 docker/sandbox/           # Dockerfile for Docker runtime
-docs/                     # architecture, security, mcp-tools, skill
-tests/                    # cross-cutting tests (currently under apps/mcp-server/tests)
+docs/                     # architecture, security, mcp-tools, skill, roadmap
 ```
 
 ## Quick start

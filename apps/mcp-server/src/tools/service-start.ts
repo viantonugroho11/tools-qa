@@ -35,7 +35,10 @@ export async function serviceStart(input: ServiceStartInput) {
   if (input.kind === "compose") {
     const file = input.composeFile ?? "docker-compose.yml";
     const svc = input.composeService ?? input.name;
-    const r = await runCommand(sb, { command: `docker compose -f ${file} up -d ${svc}`, timeoutSeconds: input.timeout_seconds ?? 120 });
+    const r = await runCommand(sb, {
+      command: `docker compose -f ${file} up -d ${svc}`,
+      timeoutSeconds: input.timeout_seconds ?? 120,
+    });
     sb.services.set(input.name, { kind: "compose", file, service: svc });
     return { name: input.name, kind: input.kind, status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
@@ -50,7 +53,14 @@ export async function serviceStart(input: ServiceStartInput) {
     const cmd = `docker run -d --rm --name ${containerName} ${portFlags} ${envFlags} ${image}`;
     const r = await runCommand(sb, { command: cmd, timeoutSeconds: input.timeout_seconds ?? 60 });
     sb.services.set(input.name, { kind: "docker", container: containerName });
-    return { name: input.name, kind: input.kind, status: r.status, container: containerName, stdout: r.stdout, stderr: r.stderr };
+    return {
+      name: input.name,
+      kind: input.kind,
+      status: r.status,
+      container: containerName,
+      stdout: r.stdout,
+      stderr: r.stderr,
+    };
   }
   throw new Error(`unsupported kind: ${input.kind satisfies never}`);
 }

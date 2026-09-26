@@ -53,7 +53,10 @@ function convert(s: z.ZodTypeAny): JsonSchema {
       return out;
     }
     case "ZodRecord":
-      return { type: "object", additionalProperties: convert((def as unknown as { valueType: z.ZodTypeAny }).valueType) };
+      return {
+        type: "object",
+        additionalProperties: convert((def as unknown as { valueType: z.ZodTypeAny }).valueType),
+      };
     case "ZodUnion":
     case "ZodDiscriminatedUnion": {
       const options = (def as unknown as { options: z.ZodTypeAny[] }).options;

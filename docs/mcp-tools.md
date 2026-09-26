@@ -24,6 +24,9 @@ All tools live under `apps/mcp-server/src/tools/*.ts` and are wired in `server.t
 | `db_query` | Parameterized SQL against a SQLite file in the sandbox. Refuses production-looking paths. |
 | `coverage_report` | Parse istanbul/gocover/lcov coverage output into a normalized per-file summary. |
 | `browser_install` | Install Playwright browser binaries into the sandbox (chromium/firefox/webkit). |
+| `semantic_evaluate` | LLM-based judgment (OpenAI-compatible endpoint). Always tagged `llm_judgment`; never a deterministic pass. |
+| `kafka_produce` | Produce messages to a Kafka topic (kafkajs). Honors network allowlist on brokers. |
+| `kafka_consume` | Consume a bounded, seek-safe batch from a Kafka topic. Finite — never a live stream. |
 
 ## Assertion kinds
 
@@ -59,3 +62,14 @@ Cursor / generic clients: use the same command; the transport is stdio.
 - `AI_SELF_TEST_ALLOW_HOSTS=host1,host2`
 - `AI_SELF_TEST_ALLOW_PROD=1` (never set by default)
 - `AI_SELF_TEST_REDACT_PATTERNS=<name>::<regex>[;<name>::<regex>...]` — extra secret-redaction patterns
+- `AI_SELF_TEST_LLM_BASE_URL`, `AI_SELF_TEST_LLM_API_KEY`, `AI_SELF_TEST_LLM_MODEL` — OpenAI-compatible endpoint for `semantic_evaluate`
+
+## Docker runtime
+
+`sandbox_create` with `runtime: "docker"` runs commands inside a per-sandbox container via `docker exec`. Hardening: `--read-only` rootfs, `--tmpfs /tmp` + `/workspace/.sandbox`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, `--memory`, `--cpus` from the sandbox limits. The workspace is bind-mounted at `/workspace`.
+
+Prerequisites:
+- Docker daemon running. `sandbox_create` fails fast with a clear error otherwise.
+- The sandbox image built: `docker build -t aist-sandbox:latest docker/sandbox`.
+
+`sandbox_destroy` force-removes the container.

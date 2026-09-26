@@ -10,9 +10,7 @@ export const ReportInputSchema = z.object({
       status: z.enum(["passed", "failed", "not_run", "blocked", "unknown"]),
       durationMs: z.number().optional(),
       exitCode: z.number().optional(),
-      failures: z
-        .array(z.object({ message: z.string(), location: z.string().optional() }))
-        .optional(),
+      failures: z.array(z.object({ message: z.string(), location: z.string().optional() })).optional(),
       artifacts: z
         .array(
           z.object({

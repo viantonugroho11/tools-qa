@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "./zod-to-json-schema.js";
 import { loadConfig } from "./config/config.js";
@@ -14,12 +10,7 @@ import { projectDetect, ProjectDetectInputSchema } from "./tools/project-detect.
 import { sandboxCreate, SandboxCreateInputSchema } from "./tools/sandbox-create.js";
 import { sandboxDestroy, SandboxDestroyInputSchema } from "./tools/sandbox-destroy.js";
 import { commandRun, CommandRunInputSchema } from "./tools/command-run.js";
-import {
-  programRun,
-  programStop,
-  ProgramRunInputSchema,
-  ProgramStopInputSchema,
-} from "./tools/program-run.js";
+import { programRun, programStop, ProgramRunInputSchema, ProgramStopInputSchema } from "./tools/program-run.js";
 import { testRun, TestRunInputSchema } from "./tools/test-run.js";
 import {
   serviceStart,
@@ -39,6 +30,8 @@ import { logSearch, LogSearchInputSchema } from "./tools/log-search.js";
 import { dbQuery, DbQueryInputSchema } from "./tools/db-query.js";
 import { coverageReport, CoverageReportInputSchema } from "./tools/coverage-report.js";
 import { browserInstall, BrowserInstallInputSchema } from "./tools/browser-install.js";
+import { semanticEvaluate, SemanticEvaluateInputSchema } from "./tools/semantic-evaluate.js";
+import { kafkaProduce, kafkaConsume, KafkaProduceInputSchema, KafkaConsumeInputSchema } from "./tools/kafka.js";
 
 const cfg = loadConfig();
 
@@ -170,12 +163,27 @@ const tools: ToolDef<z.ZodTypeAny>[] = [
     schema: BrowserInstallInputSchema,
     handler: browserInstall,
   },
+  {
+    name: "semantic_evaluate",
+    description: "LLM-based judgment (OpenAI-compatible). Always tagged llm_judgment; never a deterministic pass.",
+    schema: SemanticEvaluateInputSchema,
+    handler: semanticEvaluate,
+  },
+  {
+    name: "kafka_produce",
+    description: "Produce messages to a Kafka topic (kafkajs). Honors network allowlist on brokers.",
+    schema: KafkaProduceInputSchema,
+    handler: kafkaProduce,
+  },
+  {
+    name: "kafka_consume",
+    description: "Consume a bounded, seek-safe batch from a Kafka topic (kafkajs). Finite — never a live stream.",
+    schema: KafkaConsumeInputSchema,
+    handler: kafkaConsume,
+  },
 ];
 
-const server = new Server(
-  { name: "ai-self-test", version: "0.1.0" },
-  { capabilities: { tools: {} } },
-);
+const server = new Server({ name: "ai-self-test", version: "0.1.0" }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   const list: Tool[] = tools.map((t) => ({

@@ -1,3 +1,5 @@
+# Build: docker build -t aist-sandbox:latest docker/sandbox
+# Used by the MCP server's docker runtime (sandbox_create runtime: "docker").
 FROM node:22-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

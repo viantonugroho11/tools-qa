@@ -1,13 +1,6 @@
 import path from "node:path";
 
-const DENY_PREFIXES = [
-  "/etc",
-  "/root",
-  "/var/log",
-  "/System",
-  "/private/etc",
-  "/Library/Keychains",
-];
+const DENY_PREFIXES = ["/etc", "/root", "/var/log", "/System", "/private/etc", "/Library/Keychains"];
 
 export function isPathAllowed(target: string, workspaceRoot: string): { allowed: boolean; reason?: string } {
   const resolved = path.resolve(target);

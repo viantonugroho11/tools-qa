@@ -12,7 +12,7 @@ Status legend:
 
 ## Priority 0 — Ship-blocking gaps against the original spec
 
-### 0.1 Docker runtime — real isolation `PLANNED`
+### 0.1 Docker runtime — real isolation `SHIPPED`
 
 **Problem.** `sandbox_create` accepts `runtime: "docker"` today, but the executor still uses host `child_process.spawn`. There is no real filesystem, network, or PID isolation for the "docker" path — it silently degrades to the process runtime.
 
@@ -31,7 +31,7 @@ Status legend:
 
 ---
 
-### 0.2 Playwright browser auto-install `PLANNED`
+### 0.2 Playwright browser auto-install `SHIPPED`
 
 **Problem.** `browser_run` returns `status: "not_run"` when Chromium isn't installed. The agent can't recover on its own.
 
@@ -46,7 +46,7 @@ Status legend:
 
 ---
 
-### 0.3 Go sample service `PLANNED`
+### 0.3 Go sample service `SHIPPED`
 
 **Problem.** Spec references `examples/go-service`; only `examples/node-service` exists. No proof the toolkit works on non-Node stacks.
 
@@ -58,7 +58,7 @@ Status legend:
 
 ---
 
-### 0.4 Web-app sample for `browser_run` `PLANNED`
+### 0.4 Web-app sample for `browser_run` `SHIPPED`
 
 **Problem.** Current e2e test is API-only; `browser_run` isn't exercised by a real UI in this repo.
 
@@ -72,7 +72,7 @@ Status legend:
 
 ## Priority 1 — Missing primitive tools
 
-### 1.1 `db_query` tool `PLANNED`
+### 1.1 `db_query` tool `SHIPPED`
 
 **Problem.** Integration tests routinely need to assert database state ("the order row was created"). Today the agent has to shell out to `psql` via `command_run`, which is fragile and produces text that must be parsed.
 
@@ -90,7 +90,7 @@ Status legend:
 
 ---
 
-### 1.2 `kafka_produce` / `kafka_consume` `PLANNED`
+ `kafka_consume` `PLANNED`/ `kafka_consume` `PLANNED`
 
 **Problem.** Spec explicitly calls out Kafka as an example dependency. No primitive today.
 
@@ -103,7 +103,7 @@ Status legend:
 
 ---
 
-### 1.3 `file_assert` tool `PLANNED`
+### 1.3 `file_assert` tool `SHIPPED`
 
 **Problem.** Snapshot / golden-file testing has no dedicated primitive. Agents fall back to `command_run 'diff ...'` which is coarse.
 
@@ -116,7 +116,7 @@ Status legend:
 
 ---
 
-### 1.4 `log_search` tool `PLANNED`
+### 1.4 `log_search` tool `SHIPPED`
 
 **Problem.** `service_logs` returns `tail` lines. The agent needs to search for error patterns across the whole log stream.
 
@@ -129,7 +129,7 @@ Status legend:
 
 ---
 
-### 1.5 `coverage_report` tool `PLANNED`
+### 1.5 `coverage_report` tool `SHIPPED`
 
 **Problem.** Coverage is a strong signal for whether a change was really exercised. The report doesn't include it.
 
@@ -143,7 +143,7 @@ Status legend:
 
 ---
 
-### 1.6 `test_discover` tool `PLANNED`
+### 1.6 `test_discover` tool `SHIPPED`
 
 **Problem.** Agents guess test commands. `project_detect` says "vitest is installed" but not "which files, which named tests, how to filter."
 
@@ -158,7 +158,7 @@ Status legend:
 
 ## Priority 2 — Determinism and evidence quality
 
-### 2.1 `semantic_evaluate` tool `PLANNED`
+### 2.1 `semantic_evaluate` tool `SHIPPED`
 
 **Problem.** Spec calls for LLM-judgment as an OPTIONAL, clearly-labelled evaluator. Today the docs mention it; the tool doesn't exist.
 
@@ -264,7 +264,7 @@ Status legend:
 
 ## Priority 4 — Security hardening
 
-### 4.1 Real container hardening `PLANNED` (requires 0.1)
+### 4.1 Real container hardening `SHIPPED` (with 0.1; seccomp profile still PLANNED)
 
 **Surface.**
 - `--read-only` rootfs.

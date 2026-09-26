@@ -29,11 +29,7 @@ export async function httpRequest(input: HttpRequestInput) {
   const started = Date.now();
   try {
     const body =
-      input.body === undefined
-        ? undefined
-        : typeof input.body === "string"
-          ? input.body
-          : JSON.stringify(input.body);
+      input.body === undefined ? undefined : typeof input.body === "string" ? input.body : JSON.stringify(input.body);
     const headers: Record<string, string> = { ...(input.headers ?? {}) };
     if (typeof input.body === "object" && input.body !== null && !("content-type" in headers)) {
       headers["content-type"] = "application/json";

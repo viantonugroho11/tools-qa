@@ -28,7 +28,13 @@ export async function dbQuery(input: DbQueryInput) {
   const pathCheck = isPathAllowed(file, sb.spec.workspace);
   if (!pathCheck.allowed) return { error: pathCheck.reason, blocked: true };
 
-  let Database: new (path: string) => { prepare: (sql: string) => { all: (...args: unknown[]) => unknown[]; run: (...args: unknown[]) => { changes: number; lastInsertRowid: bigint | number } }; close: () => void };
+  let Database: new (path: string) => {
+    prepare: (sql: string) => {
+      all: (...args: unknown[]) => unknown[];
+      run: (...args: unknown[]) => { changes: number; lastInsertRowid: bigint | number };
+    };
+    close: () => void;
+  };
   try {
     const mod = (await import("better-sqlite3" as string)) as { default: typeof Database };
     Database = mod.default;

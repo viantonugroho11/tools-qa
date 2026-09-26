@@ -84,7 +84,12 @@ async function parseLcov(file: string): Promise<Aggregate> {
     else if (l.startsWith("LF:") && current) current.lf = Number(l.slice(3));
     else if (l.startsWith("LH:") && current) current.lh = Number(l.slice(3));
     else if (l.startsWith("end_of_record") && current) {
-      perFile.push({ path: current.path, lines: current.lf, covered: current.lh, percent: pct(current.lh, current.lf) });
+      perFile.push({
+        path: current.path,
+        lines: current.lf,
+        covered: current.lh,
+        percent: pct(current.lh, current.lf),
+      });
       lines += current.lf;
       covered += current.lh;
       current = null;
