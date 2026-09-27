@@ -2,6 +2,76 @@
 
 All notable changes to this project are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.3.0] — 2026-09-28
+
+Completes every item in `docs/roadmap.md`, fixes several security gaps found in review, and makes the toolkit usable when the agent and/or the MCP server run inside Docker.
+
+### Security fixes
+- **GitHub Action.**
+  - Inputs were interpolated straight into bash (script injection); they now go through `env`.
+  - The action built and ran from the *caller's* checkout, so it failed in any other repository; it now uses `github.action_path`.
+  - A failing contract exited before the step summary was written.
+- **File tools could read outside the workspace.** `file_assert` (whose `equals` echoed the content back), `db_query` and `coverage_report` accepted absolute paths such as `~/.ssh/id_rsa`. All paths are now confined to the workspace, and the `cwd` of commands is too.
+- **Prefix bug.** `isPathAllowed` used string-prefix matching, so `/ws/app-evil` counted as inside `/ws/app`. It is now segment-aware.
+- **Host credentials leaked into sandboxes.** Sandboxed commands inherited `GITHUB_TOKEN`, `AWS_*` and similar. Credential-looking env vars are now scrubbed (`AI_SELF_TEST_ENV_PASSTHROUGH` to keep some).
+- **Shell injection in `service_start`.** Env values, image, ports, compose file and service names were concatenated into shell strings unquoted. They are now POSIX-quoted.
+- **`browser_run` ignored the network allowlist and the production guard.** Every URL is now checked, and sub-resources go through the egress proxy.
+- **`AI_SELF_TEST_ALLOW_PROD` was documented but never honoured by `http_request`.** It is now honoured.
+- **Docker runtime.**
+  - `program_run` silently ran on the **host** even for docker sandboxes; it now runs inside the container, with published ports and pidfile-based stop.
+  - Env values passed to `docker exec` were visible in `ps`; they are not any more.
+- **The egress proxy crashed on client resets** (unhandled `ECONNRESET`).
+
+### Added
+- **Egress proxy (4.2).** A per-sandbox allowlist proxy for everything a restricted sandbox spawns (`curl`, package managers, browsers). Allowlist wildcards (`*.example.com`) and presets (`@package-registries`, `@github`, `@playwright`).
+- **Snapshot assertions (2.2).** `assert` kinds `snapshot_matches` / `snapshot_update`, deterministic serialization, unified diff.
+- **Timeline recorder (2.3).** Monotonic per-sandbox events, mirrored to `timeline.jsonl`; `timeline_get`; `report.timeline`.
+- **Trace correlation (2.4).**
+  - `http_request` injects and returns `x-request-id`.
+  - `log_search` and `service_logs` filter by `request_id`.
+  - `report.failures[].related_evidence` lists the evidence that shares the failure's request id.
+- **Flake detection (3.1).** `test_run { runs, mode: first|all|detect_flake }` returns the pass rate and representative runs. Flaky passes make the report `partially_verified`.
+- **Retry budget (3.2).** The 4th identical `test_run` within 60s is `blocked` with `retry_budget_exceeded`.
+- **Dependency cache (3.3).** npm, pnpm, yarn, Go and pip caches are mounted into docker sandboxes.
+- **`test_run_batch` (3.4).** Runs independent suites concurrently.
+- **Seccomp profile (4.1).** `docker/sandbox/seccomp-hardened.json`, opt-in via `AI_SELF_TEST_SECCOMP_PROFILE`.
+- **Audit log (4.4).** Every tool call on a sandbox is logged with a SHA-256 of its input.
+- **Prometheus metrics (5.3).** `AI_SELF_TEST_METRICS_PORT` exposes tool calls, durations, policy denials and live sandboxes, processes and services.
+- **MCP client config generator (5.4).** `ai-self-test install-config <claude|claude-code|cursor|windsurf|vscode> [--docker]`. It backs up the old config, is idempotent, and refuses to overwrite invalid JSON.
+- **Framework result normalizers (6.1).** Parsers for JUnit XML (also covers pytest, node, maven), Vitest/Jest JSON, Playwright JSON, `go test -json` and TAP. `test_run.parser` returns per-case `cases`.
+- **Contract v2 (6.2).**
+  - The schema and runner moved into the server and are exposed as the `contract_run` tool.
+  - New: `vars`, `${steps.<id>.<path>}` references, rich `expect` blocks, and step kinds `snapshot`, `file_assert`, `browser`, `log_search`, `wait`.
+  - `test_levels` enforcement: a declared level with no step is reported `not_run`.
+  - `stop_on_failure`.
+- **Regression baseline store (6.3).** `baseline_save` and `report_diff` report regressions, fixes, additions and removals.
+- **CLI.**
+  - `run --out --junit --workspace --strict --quiet`, with a human summary on stderr and exit code `2` for an invalid contract.
+  - `doctor` launches Chromium for real and detects container environments.
+  - New commands: `mcp`, `mcp-config`.
+- **Docker.**
+  - `docker/mcp-server/Dockerfile`: an image of the MCP server with Node, Go, Chromium, the Docker CLI and compose.
+  - `AI_SELF_TEST_HOST_PATH_MAP` for sibling containers.
+  - `sandbox_create.ports`.
+  - The sandbox image now ships Go and Python.
+  - `docs/docker.md` covers the matrix of where the agent and the server run.
+- **GitHub Action.** Uploads `report.json`, `junit.xml` and the sandbox artifacts; updates a single PR comment; new outputs `report` and `junit`.
+- **CI.**
+  - A static job (lint, format, typecheck, `pnpm audit`).
+  - A Node 20/22 matrix with coverage thresholds.
+  - An e2e job with real Chromium, Go and the docker runtime, where a missing prerequisite now fails instead of skipping.
+  - An action self-test: the green path must pass and a deliberate regression must fail.
+  - A build and stdio smoke test of the MCP server image.
+- Tests: the suite grows from 53 to 127 passing, plus 6 docker-runtime tests that run in CI. It includes CLI tests, a real `curl` blocked by the proxy, a timeline/audit end-to-end test, and docker isolation tests (syscalls, read-only rootfs, published ports, `network: none`).
+- `CONTRIBUTING.md`, `SECURITY.md`, issue and PR templates.
+
+### Changed
+- `server.ts` is a thin transport over `tool-registry.ts` (`buildTools` / `callTool`). The server destroys every sandbox on shutdown or when stdin closes.
+- `tools/list` schemas now carry field descriptions, `integer` types and defaults.
+- `report` returns `partially_verified` (not `passed`) when nothing ran or anything was flaky, and adds `summary.flaky`, `summary.llm_judgments` and a `cases` summary.
+- `assert` MCP handler is async (`assertAny`) to support snapshots; the library `assertTool` stays synchronous.
+- The sample `node-service` logs `request_id` per request.
+
 ## [0.2.1] — 2026-09-26
 
 ### Added
