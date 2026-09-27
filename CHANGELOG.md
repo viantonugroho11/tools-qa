@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `ai-self-test install-skill <cursor|claude|codex|agents> [--copy]` installs the skill where each agent auto-discovers it. It is a symlink by default and never clobbers a foreign skill.
+
+### Fixed
+- `install-config` wrote the backup of a client config (often holding API tokens) with `0644`. The original file mode (e.g. `0600`) is now kept on both the backup and the rewritten file, and new files are created `0600`.
+- `install-config` wrote a bare `"node"` command. GUI clients such as Cursor and Claude Desktop do not load the shell PATH, so nvm/asdf/volta installs were not found. It now writes the absolute Node path.
+
 ## [0.3.0] — 2026-09-28
 
 Completes every item in `docs/roadmap.md`, fixes several security gaps found in review, and makes the toolkit usable when the agent and/or the MCP server run inside Docker.
