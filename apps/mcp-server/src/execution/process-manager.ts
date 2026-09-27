@@ -4,6 +4,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fetch } from "undici";
 import type { Sandbox } from "../runtime/sandbox.js";
 import { checkCommand } from "../security/command-policy.js";
+import { resolveInWorkspace } from "../security/filesystem-policy.js";
+import { sandboxEnv } from "./command-executor.js";
+import { containerCwd, containerName, ensureContainer } from "../runtime/docker-runtime.js";
+import { shq } from "../security/shell-quote.js";
+import { record } from "./timeline.js";
+import { metrics } from "../observability/metrics.js";
 
 export interface ManagedProcess {
   id: string;
@@ -30,14 +36,42 @@ export interface StartOptions {
 
 export async function startProcess(sb: Sandbox, opts: StartOptions): Promise<ManagedProcess> {
   const policy = checkCommand(opts.command);
-  if (!policy.allowed) throw new Error(`command policy denied: ${policy.reason}`);
+  if (!policy.allowed) {
+    metrics.policyDenials.inc({ kind: "command" });
+    throw new Error(`command policy denied: ${policy.reason}`);
+  }
   const id = `proc_${randomBytes(4).toString("hex")}`;
-  const child = spawn("/bin/sh", ["-c", opts.command], {
-    cwd: opts.cwd ?? sb.spec.workspace,
-    env: { ...process.env, ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: false,
-  });
+  const cwd = opts.cwd ? resolveInWorkspace(sb.spec.workspace, opts.cwd) : sb.spec.workspace;
+  let child: ChildProcess;
+  if (sb.spec.runtime === "docker") {
+    // Run inside the sandbox container. The in-container PID is written to a
+    // pidfile so stopProcess can signal the real process (killing the local
+    // `docker exec` client alone would leave it running).
+    const name = ensureContainer(sb);
+    const env = { ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id };
+    const wrapped = `echo $$ > /tmp/${id}.pid; exec /bin/sh -c ${shq(opts.command)}`;
+    child = spawn(
+      "docker",
+      [
+        "exec",
+        "-w",
+        containerCwd(sb, opts.cwd),
+        ...Object.keys(env).flatMap((k) => ["-e", k]),
+        name,
+        "/bin/sh",
+        "-c",
+        wrapped,
+      ],
+      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+  } else {
+    child = spawn("/bin/sh", ["-c", opts.command], {
+      cwd,
+      env: { ...sandboxEnv(sb), ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: false,
+    });
+  }
   const proc: ManagedProcess = {
     id,
     command: opts.command,
@@ -52,17 +86,21 @@ export async function startProcess(sb: Sandbox, opts: StartOptions): Promise<Man
   };
   child.stdout?.on("data", (d) => (proc.stdout += d.toString()));
   child.stderr?.on("data", (d) => (proc.stderr += d.toString()));
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     proc.status = proc.status === "killed" ? "killed" : "exited";
     proc.exitCode = code;
+    record(sb, "process_exited", { process_id: id, exit_code: code, signal });
   });
   sb.processes.set(id, proc);
+  record(sb, "process_started", { process_id: id, pid: child.pid, command: opts.command, port: opts.port });
 
   if (opts.healthcheck) {
     const ok = await waitHealthy(opts.healthcheck, opts.timeoutSeconds ?? 60);
     if (!ok) {
+      record(sb, "healthcheck_failed", { process_id: id, url: opts.healthcheck });
       throw new Error(`process ${id} failed healthcheck: ${opts.healthcheck}\nstderr: ${proc.stderr.slice(-1000)}`);
     }
+    record(sb, "healthcheck_passed", { process_id: id, url: opts.healthcheck });
   } else {
     await delay(300);
   }
@@ -75,12 +113,30 @@ export async function stopProcess(sb: Sandbox, id: string, forceMs = 5000): Prom
   if (!proc) return;
   if (proc.status !== "running" && proc.status !== "starting") return;
   proc.status = "killed";
+  if (sb.spec.runtime === "docker") {
+    await signalInContainer(sb, id, "TERM");
+  }
   proc.child.kill("SIGTERM");
   const start = Date.now();
   while (proc.child.exitCode === null && Date.now() - start < forceMs) {
     await delay(100);
   }
-  if (proc.child.exitCode === null) proc.child.kill("SIGKILL");
+  if (proc.child.exitCode === null) {
+    if (sb.spec.runtime === "docker") await signalInContainer(sb, id, "KILL");
+    proc.child.kill("SIGKILL");
+  }
+}
+
+function signalInContainer(sb: Sandbox, id: string, signal: "TERM" | "KILL"): Promise<void> {
+  return new Promise((resolve) => {
+    const c = spawn(
+      "docker",
+      ["exec", containerName(sb), "/bin/sh", "-c", `kill -${signal} "$(cat /tmp/${id}.pid)" 2>/dev/null || true`],
+      { stdio: "ignore" },
+    );
+    c.on("close", () => resolve());
+    c.on("error", () => resolve());
+  });
 }
 
 async function waitHealthy(url: string, timeoutSec: number): Promise<boolean> {
