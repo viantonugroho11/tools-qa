@@ -6,6 +6,7 @@ import { sandboxCreate } from "../../src/tools/sandbox-create.js";
 import { sandboxDestroy } from "../../src/tools/sandbox-destroy.js";
 import { programRun, programStop } from "../../src/tools/program-run.js";
 import { browserRun } from "../../src/tools/browser-run.js";
+import { prerequisite } from "../helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../../..");
@@ -53,6 +54,7 @@ describe("web-app login journey (real Playwright)", () => {
       ],
     });
     if (r.status === "not_run") {
+      prerequisite("BROWSER", false);
       console.warn(`browser e2e not_run: ${r.reason}`);
       expect(r.status).toBe("not_run");
       return;
@@ -76,6 +78,7 @@ describe("web-app login journey (real Playwright)", () => {
       ],
     });
     if (r.status === "not_run") {
+      prerequisite("BROWSER", false);
       expect(r.status).toBe("not_run");
       return;
     }
