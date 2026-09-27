@@ -11,6 +11,8 @@ export const AssertionKindSchema = z.enum([
   "exit_code",
   "stdout_contains",
   "stdout_not_contains",
+  "snapshot_matches",
+  "snapshot_update",
 ]);
 
 export type AssertionKind = z.infer<typeof AssertionKindSchema>;
@@ -21,6 +23,8 @@ export const AssertionInputSchema = z.object({
   expected: z.unknown().optional(),
   path: z.string().optional(),
   schema: z.unknown().optional(),
+  name: z.string().optional().describe("snapshot name (snapshot_* kinds)"),
+  sandbox_id: z.string().optional().describe("required for snapshot_* kinds: baselines live in the sandbox workspace"),
 });
 
 export type AssertionInput = z.infer<typeof AssertionInputSchema>;
@@ -114,6 +118,13 @@ export function evaluate(input: AssertionInput): AssertionResult {
         return { passed: false, kind, message: err instanceof Error ? err.message : "schema validation failed" };
       }
     }
+    case "snapshot_matches":
+    case "snapshot_update":
+      return {
+        passed: false,
+        kind,
+        message: "snapshot assertions need a sandbox; call the assert tool with sandbox_id",
+      };
     default:
       return { passed: false, kind, message: "unknown assertion kind" };
   }
