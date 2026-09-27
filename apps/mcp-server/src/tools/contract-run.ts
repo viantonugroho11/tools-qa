@@ -1,0 +1,16 @@
+import { z } from "zod";
+import path from "node:path";
+import type { ServerConfig } from "../config/config.js";
+import { runContractFile } from "../contract/runner.js";
+
+export const ContractRunInputSchema = z.object({
+  path: z.string().describe("path to a self-test contract YAML (v1 or v2)"),
+  workspace: z.string().optional().describe("override the contract's workspace"),
+});
+export type ContractRunInput = z.infer<typeof ContractRunInputSchema>;
+
+export async function contractRun(input: ContractRunInput, cfg: ServerConfig) {
+  return runContractFile(path.resolve(input.path), cfg, {
+    workspace: input.workspace ? path.resolve(input.workspace) : undefined,
+  });
+}

@@ -1,0 +1,154 @@
+import { z } from "zod";
+import { BrowserStepSchema } from "../tools/browser-run.js";
+import { PARSERS } from "../testing/parsers.js";
+
+const Level = z.enum(["unit", "integration", "api", "e2e", "custom"]);
+const Method = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+
+const Base = z.object({
+  id: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .optional()
+    .describe("reference later as ${steps.<id>.<path>}"),
+  name: z.string().optional(),
+  level: Level.optional(),
+});
+
+export const StepSchema = z.discriminatedUnion("kind", [
+  Base.extend({
+    kind: z.literal("command"),
+    command: z.string(),
+    cwd: z.string().optional(),
+    env: z.record(z.string()).optional(),
+    timeout_seconds: z.number().int().positive().optional(),
+    expect_exit: z.number().int().optional(),
+  }),
+  Base.extend({
+    kind: z.literal("test"),
+    type: Level.default("custom"),
+    command: z.string(),
+    cwd: z.string().optional(),
+    env: z.record(z.string()).optional(),
+    timeout_seconds: z.number().int().positive().optional(),
+    runs: z.number().int().min(1).max(100).optional(),
+    mode: z.enum(["first", "all", "detect_flake"]).optional(),
+    parser: z.enum(PARSERS).optional(),
+    report_file: z.string().optional(),
+  }),
+  Base.extend({
+    kind: z.literal("http"),
+    method: Method.default("GET"),
+    url: z.string(),
+    headers: z.record(z.string()).optional(),
+    body: z.unknown().optional(),
+    timeout_ms: z.number().int().positive().optional(),
+    expect_status: z.number().int().optional().describe("v1 shorthand for expect.status"),
+    expect: z
+      .object({
+        status: z.number().int().optional(),
+        json_path: z.record(z.unknown()).optional().describe("{ '$.status': 'created' }"),
+        body_contains: z.string().optional(),
+        headers: z.record(z.string()).optional(),
+        max_duration_ms: z.number().int().positive().optional(),
+      })
+      .optional(),
+  }),
+  Base.extend({
+    kind: z.literal("assert"),
+    assert_kind: z
+      .enum([
+        "equals",
+        "not_equals",
+        "contains",
+        "matches",
+        "json_schema",
+        "http_status",
+        "json_path",
+        "exit_code",
+        "stdout_contains",
+        "stdout_not_contains",
+      ])
+      .default("equals"),
+    actual: z.unknown(),
+    expected: z.unknown().optional(),
+    path: z.string().optional(),
+    schema: z.unknown().optional(),
+  }),
+  Base.extend({
+    kind: z.literal("snapshot"),
+    snapshot: z.string().describe("snapshot name"),
+    actual: z.unknown(),
+    update: z.boolean().default(false),
+  }),
+  Base.extend({
+    kind: z.literal("file_assert"),
+    path: z.string(),
+    file_kind: z.enum(["exists", "not_exists", "equals", "contains", "matches", "json_schema"]),
+    expected: z.string().optional(),
+    schema: z.unknown().optional(),
+  }),
+  Base.extend({
+    kind: z.literal("service_start"),
+    service: z.string().optional().describe("logical name; defaults to name"),
+    type: z.enum(["compose", "docker", "process"]).default("process"),
+    command: z.string().optional(),
+    image: z.string().optional(),
+    ports: z.array(z.string()).optional(),
+    env: z.record(z.string()).optional(),
+    compose_file: z.string().optional(),
+    compose_service: z.string().optional(),
+    healthcheck: z.string().optional(),
+    timeout_seconds: z.number().int().positive().optional(),
+  }),
+  Base.extend({ kind: z.literal("service_stop"), service: z.string().optional() }),
+  Base.extend({
+    kind: z.literal("program_start"),
+    command: z.string(),
+    port: z.number().int().optional(),
+    healthcheck: z.string().optional(),
+    cwd: z.string().optional(),
+    env: z.record(z.string()).optional(),
+    timeout_seconds: z.number().int().positive().optional(),
+  }),
+  Base.extend({
+    kind: z.literal("program_stop"),
+    process_id: z.string().optional(),
+    ref: z.string().optional().describe("id of the program_start step"),
+  }),
+  Base.extend({
+    kind: z.literal("browser"),
+    base_url: z.string().optional(),
+    steps: z.array(BrowserStepSchema).min(1),
+    trace: z.boolean().default(false),
+  }),
+  Base.extend({
+    kind: z.literal("log_search"),
+    service: z.string(),
+    pattern: z.string().optional(),
+    match_kind: z.enum(["regex", "substring"]).default("substring"),
+    request_id: z.string().optional(),
+    expect_matches: z.object({ min: z.number().int().optional(), max: z.number().int().optional() }).optional(),
+  }),
+  Base.extend({ kind: z.literal("wait"), ms: z.number().int().positive().max(600_000) }),
+]);
+
+export type Step = z.infer<typeof StepSchema>;
+
+export const ContractSchema = z.object({
+  version: z.union([z.literal(1), z.literal(2)]).default(1),
+  name: z.string(),
+  workspace: z.string().optional(),
+  runtime: z.enum(["process", "docker"]).optional(),
+  network: z.enum(["none", "restricted", "open"]).optional(),
+  allow_hosts: z.array(z.string()).optional(),
+  ports: z.array(z.number().int()).optional(),
+  vars: z.record(z.unknown()).default({}),
+  objective: z.array(z.string()).optional(),
+  invariants: z.array(z.string()).optional(),
+  test_levels: z.array(Level).optional().describe("declared levels with no executed step are reported not_run"),
+  stop_on_failure: z.boolean().default(false),
+  steps: z.array(StepSchema).default([]),
+});
+
+export type Contract = z.infer<typeof ContractSchema>;

@@ -1,0 +1,68 @@
+# Self-test contract, version 2.
+#   node apps/cli/dist/index.js run examples/contracts/orders-api-v2.yaml --junit junit.xml
+version: 2
+name: orders-api-v2
+workspace: ../node-service
+
+vars:
+  port: 4211
+  base: http://localhost:4211
+
+objective:
+  - agent can create an order via POST /orders and read it back
+invariants:
+  - GET /orders/:id returns exactly what POST /orders created
+  - invalid amounts are rejected with 400 and logged
+
+# Every declared level must be exercised; a missing one is reported not_run.
+test_levels: [unit, api]
+
+steps:
+  - kind: test
+    name: node unit tests (per-case via TAP)
+    type: unit
+    command: node --test --test-reporter=tap "tests/*.test.js"
+    parser: tap
+
+  - kind: program_start
+    id: api
+    command: node src/server.js
+    env: { PORT: "4211" }
+    port: 4211
+    healthcheck: ${vars.base}/health
+
+  - kind: http
+    id: create
+    name: create order
+    method: POST
+    url: ${vars.base}/orders
+    body: { product_id: "P-1", amount: 10000 }
+    expect:
+      status: 201
+      json_path: { "$.status": "created", "$.order.amount": 10000 }
+
+  - kind: http
+    name: read back created order
+    url: ${vars.base}/orders/${steps.create.body.order.id}
+    expect:
+      status: 200
+      json_path: { "$.order.id": "${steps.create.body.order.id}", "$.order.product_id": "P-1" }
+
+  - kind: http
+    id: reject
+    name: reject negative amount
+    method: POST
+    url: ${vars.base}/orders
+    body: { product_id: "P-1", amount: -1 }
+    expect:
+      status: 400
+      json_path: { "$.error": "amount_must_be_positive" }
+      max_duration_ms: 2000
+
+  - kind: snapshot
+    name: health payload is stable
+    snapshot: orders-health
+    actual: { status: "ok" }
+
+  - kind: program_stop
+    ref: api

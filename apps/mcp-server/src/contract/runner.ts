@@ -1,0 +1,447 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { parse as parseYaml } from "yaml";
+import { ContractSchema, type Contract, type Step } from "./schema.js";
+import type { ServerConfig } from "../config/config.js";
+import type { TestType } from "../testing/test-result.js";
+import type { ReportResult } from "../tools/report.js";
+import { sandboxCreate } from "../tools/sandbox-create.js";
+import { sandboxDestroy } from "../tools/sandbox-destroy.js";
+import { commandRun } from "../tools/command-run.js";
+import { testRun } from "../tools/test-run.js";
+import { httpRequest } from "../tools/http-request.js";
+import { assertTool, assertAny } from "../tools/assert.js";
+import { fileAssert } from "../tools/file-assert.js";
+import { serviceStart, serviceStop } from "../tools/service-start.js";
+import { programRun, programStop } from "../tools/program-run.js";
+import { browserRun } from "../tools/browser-run.js";
+import { logSearch } from "../tools/log-search.js";
+import { report } from "../tools/report.js";
+import { evaluate } from "../testing/assertions.js";
+
+type Evidence = { kind: string; data: unknown; timestamp: string };
+
+export async function loadContract(file: string): Promise<{ contract: Contract; dir: string }> {
+  const abs = path.resolve(file);
+  const raw = await fs.readFile(abs, "utf8");
+  const parsed = parseYaml(raw);
+  const res = ContractSchema.safeParse(parsed);
+  if (!res.success) {
+    const issues = res.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
+    throw new Error(`invalid contract ${file}:\n${issues}`);
+  }
+  return { contract: res.data, dir: path.dirname(abs) };
+}
+
+function getPath(obj: unknown, dotted: string): unknown {
+  let cur: unknown = obj;
+  for (const part of dotted.split(".").filter(Boolean)) {
+    if (cur == null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+const PLACEHOLDER = /\$\{(vars|steps|env)\.([A-Za-z0-9_.-]+)\}/g;
+
+/**
+ * Replace `${vars.x}`, `${env.X}`, `${steps.<id>.<path>}` placeholders. A string that
+ * is exactly one placeholder keeps the referenced value's type (number, object…).
+ */
+export function interpolate(
+  value: unknown,
+  scope: { vars: Record<string, unknown>; steps: Record<string, unknown> },
+): unknown {
+  const lookup = (ns: string, p: string): unknown => {
+    if (ns === "env") return process.env[p];
+    if (ns === "vars") return getPath(scope.vars, p);
+    return getPath(scope.steps, p);
+  };
+  if (typeof value === "string") {
+    const whole = /^\$\{(vars|steps|env)\.([A-Za-z0-9_.-]+)\}$/.exec(value);
+    if (whole) {
+      const v = lookup(whole[1]!, whole[2]!);
+      if (v === undefined) throw new Error(`unresolved placeholder ${value}`);
+      return v;
+    }
+    return value.replace(PLACEHOLDER, (m, ns: string, p: string) => {
+      const v = lookup(ns, p);
+      if (v === undefined) throw new Error(`unresolved placeholder ${m}`);
+      return typeof v === "string" ? v : JSON.stringify(v);
+    });
+  }
+  if (Array.isArray(value)) return value.map((v) => interpolate(v, scope));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, interpolate(v, scope)]));
+  }
+  return value;
+}
+
+function mkResult(
+  step: Step,
+  fallbackType: TestType,
+  fallbackName: string,
+  passed: boolean | "blocked" | "not_run",
+  messages: string[],
+  extra: Partial<ReportResult> = {},
+): ReportResult {
+  const status = passed === true ? "passed" : passed === false ? "failed" : passed;
+  return {
+    id: `c_${randomBytes(4).toString("hex")}`,
+    name: step.name ?? fallbackName,
+    type: step.level ?? fallbackType,
+    status,
+    failures: status === "failed" || status === "blocked" ? messages.map((message) => ({ message })) : undefined,
+    ...extra,
+  } as ReportResult;
+}
+
+export interface ContractRunOptions {
+  /** Override the contract's workspace (absolute). */
+  workspace?: string;
+  onStep?: (index: number, step: Step, outcome: string) => void;
+}
+
+export async function runContract(
+  contract: Contract,
+  contractDir: string,
+  cfg: ServerConfig,
+  opts: ContractRunOptions = {},
+) {
+  const workspace =
+    opts.workspace ??
+    (contract.workspace
+      ? path.isAbsolute(contract.workspace)
+        ? contract.workspace
+        : path.resolve(contractDir, contract.workspace)
+      : contractDir);
+
+  const sb = await sandboxCreate(
+    {
+      workspace,
+      runtime: contract.runtime,
+      network: contract.network,
+      allowHosts: contract.allow_hosts,
+      ports: contract.ports,
+    },
+    cfg,
+  );
+  const sid = sb.sandbox_id;
+  const results: ReportResult[] = [];
+  const evidence: Evidence[] = [];
+  const saved: Record<string, unknown> = {};
+  const startedProcs: string[] = [];
+  const startedServices: string[] = [];
+  const ev = (kind: string, data: unknown) => evidence.push({ kind, data, timestamp: new Date().toISOString() });
+
+  try {
+    for (let i = 0; i < contract.steps.length; i++) {
+      const rawStep = contract.steps[i]!;
+      let step: Step;
+      try {
+        step = interpolate(rawStep, { vars: contract.vars, steps: saved }) as Step;
+      } catch (err) {
+        results.push(
+          mkResult(rawStep, "custom", `step ${i + 1} (${rawStep.kind})`, "blocked", [(err as Error).message]),
+        );
+        opts.onStep?.(i, rawStep, "blocked");
+        if (contract.stop_on_failure) break;
+        continue;
+      }
+      const before = results.length;
+      try {
+        await executeStep(step, i);
+      } catch (err) {
+        results.push(mkResult(step, "custom", `step ${i + 1} (${step.kind})`, false, [(err as Error).message]));
+      }
+      const added = results.slice(before);
+      const outcome =
+        added.length === 0 ? "ok" : added.every((r) => r.status === "passed") ? "passed" : added[0]!.status;
+      opts.onStep?.(i, step, outcome);
+      if (contract.stop_on_failure && added.some((r) => r.status === "failed" || r.status === "blocked")) break;
+    }
+  } finally {
+    for (const pid of startedProcs.reverse())
+      await programStop({ sandbox_id: sid, process_id: pid }).catch(() => undefined);
+    for (const svc of startedServices.reverse())
+      await serviceStop({ sandbox_id: sid, name: svc }).catch(() => undefined);
+  }
+
+  // Declared-but-unexercised levels are reported, never silently assumed to pass.
+  for (const level of contract.test_levels ?? []) {
+    if (!results.some((r) => r.type === level)) {
+      results.push({
+        id: `c_${randomBytes(4).toString("hex")}`,
+        name: `${level} level declared in contract but no step executed it`,
+        type: level,
+        status: "not_run",
+      } as ReportResult);
+    }
+  }
+
+  const finalReport = report({ results, evidence, sandbox_id: sid, notes: contract.name });
+  await sandboxDestroy({ sandbox_id: sid }).catch(() => undefined);
+  return { ...finalReport, contract: contract.name, sandbox_id: sid, artifacts_dir: sb.artifacts_dir };
+
+  async function executeStep(step: Step, i: number): Promise<void> {
+    const label = `step ${i + 1}`;
+    switch (step.kind) {
+      case "command": {
+        const r = await commandRun({
+          sandbox_id: sid,
+          command: step.command,
+          cwd: step.cwd,
+          env: step.env,
+          timeout_seconds: step.timeout_seconds,
+        });
+        ev("command", r);
+        if (step.id) saved[step.id] = r;
+        if (step.expect_exit !== undefined) {
+          const ok = r.exit_code === step.expect_exit;
+          results.push(
+            mkResult(step, "custom", step.command.slice(0, 80), ok, [
+              `expected exit ${step.expect_exit}, got ${r.exit_code}\n${r.stderr.split("\n").slice(-10).join("\n")}`,
+            ]),
+          );
+        }
+        return;
+      }
+      case "test": {
+        const r = await testRun({
+          sandbox_id: sid,
+          type: step.type,
+          command: step.command,
+          cwd: step.cwd,
+          env: step.env,
+          timeout_seconds: step.timeout_seconds,
+          name: step.name,
+          runs: step.runs,
+          mode: step.mode,
+          parser: step.parser,
+          report_file: step.report_file,
+        });
+        if (step.id) saved[step.id] = r;
+        results.push(r as ReportResult);
+        return;
+      }
+      case "http": {
+        const r = (await httpRequest({
+          sandbox_id: sid,
+          method: step.method,
+          url: step.url,
+          headers: step.headers,
+          body: step.body as string | Record<string, unknown> | unknown[] | undefined,
+          timeout_ms: step.timeout_ms,
+        })) as {
+          request_id?: string;
+          status?: number;
+          body?: unknown;
+          headers?: Record<string, string>;
+          duration_ms?: number;
+          error?: string;
+          blocked?: boolean;
+        };
+        ev("http", r);
+        if (step.id) saved[step.id] = r;
+        const expect = { ...(step.expect ?? {}), status: step.expect?.status ?? step.expect_status };
+        const hasExpect =
+          expect.status !== undefined ||
+          expect.json_path ||
+          expect.body_contains !== undefined ||
+          expect.headers ||
+          expect.max_duration_ms !== undefined;
+        if (!hasExpect && !r.error) return;
+        const problems: string[] = [];
+        if (r.error) problems.push(`request failed: ${r.error}`);
+        else {
+          if (expect.status !== undefined) {
+            const a = assertTool({ sandbox_id: sid, kind: "http_status", actual: r.status, expected: expect.status });
+            if (!a.passed) problems.push(a.message);
+          }
+          for (const [p, want] of Object.entries(expect.json_path ?? {})) {
+            const a = evaluate({ kind: "json_path", actual: r.body, path: p, expected: want });
+            if (!a.passed) problems.push(`${p}: expected ${JSON.stringify(want)}, got ${JSON.stringify(a.actual)}`);
+          }
+          if (expect.body_contains !== undefined) {
+            const text = typeof r.body === "string" ? r.body : JSON.stringify(r.body);
+            if (!text.includes(expect.body_contains)) problems.push(`body missing "${expect.body_contains}"`);
+          }
+          for (const [h, want] of Object.entries(expect.headers ?? {})) {
+            const got = r.headers?.[h.toLowerCase()];
+            if (got !== want) problems.push(`header ${h}: expected "${want}", got "${got}"`);
+          }
+          if (expect.max_duration_ms !== undefined && (r.duration_ms ?? 0) > expect.max_duration_ms) {
+            problems.push(`took ${r.duration_ms}ms > ${expect.max_duration_ms}ms`);
+          }
+        }
+        const rid = r.request_id;
+        results.push(
+          mkResult(
+            step,
+            "api",
+            `${step.method} ${step.url}`,
+            r.blocked ? "blocked" : problems.length === 0,
+            problems.map((p) => (rid ? `${p} [request_id=${rid}]` : p)),
+            { request_ids: rid ? [rid] : undefined, durationMs: r.duration_ms },
+          ),
+        );
+        return;
+      }
+      case "assert": {
+        const a = assertTool({
+          sandbox_id: sid,
+          kind: step.assert_kind,
+          actual: step.actual,
+          expected: step.expected,
+          path: step.path,
+          schema: step.schema,
+        });
+        ev("assert", a);
+        results.push(mkResult(step, "custom", `${label} assert ${step.assert_kind}`, a.passed, [a.message]));
+        return;
+      }
+      case "snapshot": {
+        const a = await assertAny({
+          sandbox_id: sid,
+          kind: step.update ? "snapshot_update" : "snapshot_matches",
+          name: step.snapshot,
+          actual: step.actual,
+        });
+        ev("snapshot", a);
+        const diff = (a as { diff?: string }).diff;
+        results.push(
+          mkResult(step, "custom", `snapshot ${step.snapshot}`, a.passed, [diff ? `${a.message}\n${diff}` : a.message]),
+        );
+        return;
+      }
+      case "file_assert": {
+        const a = await fileAssert({
+          sandbox_id: sid,
+          path: step.path,
+          kind: step.file_kind,
+          expected: step.expected,
+          schema: step.schema,
+        });
+        ev("file_assert", a);
+        results.push(mkResult(step, "custom", `file ${step.file_kind} ${step.path}`, a.passed, [a.message]));
+        return;
+      }
+      case "service_start": {
+        const name = step.service ?? step.name;
+        if (!name) throw new Error(`${label}: service_start needs service or name`);
+        const r = await serviceStart({
+          sandbox_id: sid,
+          name,
+          kind: step.type,
+          command: step.command,
+          image: step.image,
+          ports: step.ports,
+          env: step.env,
+          composeFile: step.compose_file,
+          composeService: step.compose_service,
+          healthcheck: step.healthcheck,
+          timeout_seconds: step.timeout_seconds,
+        });
+        startedServices.push(name);
+        ev("service_start", r);
+        if (step.id) saved[step.id] = r;
+        return;
+      }
+      case "service_stop": {
+        const name = step.service ?? step.name;
+        if (!name) throw new Error(`${label}: service_stop needs service or name`);
+        await serviceStop({ sandbox_id: sid, name });
+        return;
+      }
+      case "program_start": {
+        const p = await programRun({
+          sandbox_id: sid,
+          command: step.command,
+          port: step.port,
+          healthcheck: step.healthcheck,
+          cwd: step.cwd,
+          env: step.env,
+          timeout_seconds: step.timeout_seconds,
+        });
+        startedProcs.push(p.process_id);
+        ev("program_start", p);
+        if (step.id) saved[step.id] = p;
+        return;
+      }
+      case "program_stop": {
+        const pid =
+          step.process_id ??
+          (step.ref
+            ? (getPath(saved, `${step.ref}.process_id`) as string | undefined)
+            : startedProcs[startedProcs.length - 1]);
+        if (!pid) throw new Error(`${label}: program_stop could not resolve a process id`);
+        await programStop({ sandbox_id: sid, process_id: pid });
+        const idx = startedProcs.indexOf(pid);
+        if (idx >= 0) startedProcs.splice(idx, 1);
+        return;
+      }
+      case "browser": {
+        const r = await browserRun({
+          sandbox_id: sid,
+          base_url: step.base_url,
+          steps: step.steps,
+          trace: step.trace,
+          headless: true,
+          timeout_ms: 30_000,
+        });
+        ev("browser", { ...r, console_messages: undefined });
+        if (step.id) saved[step.id] = r;
+        const failed = r.steps.find((s) => s.status === "failed");
+        results.push(
+          mkResult(
+            step,
+            "e2e",
+            `browser journey (${step.steps.length} steps)`,
+            r.status === "passed"
+              ? true
+              : r.status === "failed"
+                ? false
+                : r.status === "blocked"
+                  ? "blocked"
+                  : "not_run",
+            [failed?.message ?? ("reason" in r ? String(r.reason) : r.status)],
+            { artifacts: r.artifacts },
+          ),
+        );
+        return;
+      }
+      case "log_search": {
+        const r = await logSearch({
+          sandbox_id: sid,
+          service: step.service,
+          pattern: step.pattern,
+          kind: step.match_kind,
+          request_id: step.request_id,
+          limit: 200,
+        });
+        ev("log_search", r);
+        if (step.id) saved[step.id] = r;
+        if (step.expect_matches) {
+          const { min, max } = step.expect_matches;
+          const ok = (min === undefined || r.matchCount >= min) && (max === undefined || r.matchCount <= max);
+          results.push(
+            mkResult(step, "custom", `log_search ${step.service} ${step.pattern ?? step.request_id}`, ok, [
+              `expected matches in [${min ?? 0}, ${max ?? "∞"}], got ${r.matchCount}`,
+            ]),
+          );
+        }
+        return;
+      }
+      case "wait":
+        await delay(step.ms);
+        return;
+    }
+  }
+}
+
+export async function runContractFile(file: string, cfg: ServerConfig, opts: ContractRunOptions = {}) {
+  const { contract, dir } = await loadContract(file);
+  return runContract(contract, dir, cfg, opts);
+}
