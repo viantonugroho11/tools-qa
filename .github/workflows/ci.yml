@@ -5,20 +5,151 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  static:
+    name: lint · format · typecheck · audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       - uses: pnpm/action-setup@v4
         with:
           version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @ai-self-test/mcp-server build
-      - run: pnpm --filter @ai-self-test/mcp-server test
-      - run: pnpm --filter @ai-self-test/mcp-server test:integration
-      - run: pnpm --filter @ai-self-test/mcp-server test:e2e
-      - run: pnpm --filter @ai-self-test/cli build
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm -r --filter './apps/*' build
+      - run: pnpm typecheck
+      - run: pnpm audit --prod --audit-level high
+
+  test:
+    name: unit + integration (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --filter './apps/*' build
+      - run: pnpm test:coverage
+      - run: pnpm test:integration
+      - run: pnpm --filter @ai-self-test/cli test
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == '22'
+        with:
+          name: coverage
+          path: apps/mcp-server/coverage
+          if-no-files-found: ignore
+
+  e2e:
+    name: e2e (browser · go · docker runtime)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: examples/go-service/go.mod
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --filter './apps/*' build
+      - name: Install Playwright Chromium
+        working-directory: apps/mcp-server
+        run: npx playwright install --with-deps chromium
+      - name: Build sandbox image (docker runtime tests)
+        run: docker build -t aist-sandbox:latest docker/sandbox
+      - run: pnpm test:e2e
+        env:
+          AI_SELF_TEST_REQUIRE_BROWSER: "1"
+          AI_SELF_TEST_REQUIRE_GO: "1"
+          AI_SELF_TEST_REQUIRE_DOCKER: "1"
+      - run: pnpm --filter @ai-self-test/mcp-server exec vitest run tests/integration/docker-runtime.test.ts
+        env:
+          AI_SELF_TEST_REQUIRE_DOCKER: "1"
+          # Linux: containers reach the host proxy via the docker0 gateway.
+          AI_SELF_TEST_PROXY_BIND: "172.17.0.1"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-artifacts
+          path: |
+            examples/**/.sandbox/artifacts
+            apps/mcp-server/**/.sandbox/artifacts
+          if-no-files-found: ignore
+
+  action:
+    name: action self-test (uses ./)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Green path — correct code must pass
+        id: green
+        uses: ./
+        with:
+          contract: examples/contracts/orders-api-v2.yaml
+          artifact-name: action-green
+          comment-on-pr: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+
+      - name: Red path — a deliberate regression must fail
+        id: red
+        continue-on-error: true
+        uses: ./
+        with:
+          contract: examples/contracts/negative/orders-wrong-expectation.yaml
+          artifact-name: action-red
+
+      - name: Assert outcomes
+        env:
+          GREEN: ${{ steps.green.outputs.status }}
+          RED: ${{ steps.red.outputs.status }}
+          RED_OUTCOME: ${{ steps.red.outcome }}
+        run: |
+          echo "green=$GREEN red=$RED red_outcome=$RED_OUTCOME"
+          test "$GREEN" = "passed"
+          test "$RED" = "failed"
+          test "$RED_OUTCOME" = "failure"
+
+  docker-image:
+    name: MCP server image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f docker/mcp-server/Dockerfile -t ai-self-test-mcp:ci .
+      - name: Smoke — doctor and tools/list over stdio
+        run: |
+          docker run --rm ai-self-test-mcp:ci doctor
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | timeout 60 docker run -i --rm ai-self-test-mcp:ci mcp | tee /tmp/out.jsonl
+          grep -q '"contract_run"' /tmp/out.jsonl

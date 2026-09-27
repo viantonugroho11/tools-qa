@@ -1,5 +1,5 @@
 name: "ai-self-test"
-description: "Run an AI self-test contract inside a sandbox and post the result."
+description: "Run an AI self-test contract inside a sandbox, publish the report, JUnit and artifacts."
 author: "ai-self-test"
 branding:
   icon: "check-circle"
@@ -7,8 +7,12 @@ branding:
 
 inputs:
   contract:
-    description: "Path to the self-test contract YAML."
+    description: "Path to the self-test contract YAML, relative to the repository root."
     required: true
+  workspace:
+    description: "Override the contract's workspace directory (optional)."
+    required: false
+    default: ""
   node-version:
     description: "Node version to install."
     required: false
@@ -17,11 +21,37 @@ inputs:
     description: "Treat PARTIALLY_VERIFIED as a failing status."
     required: false
     default: "false"
+  install-browsers:
+    description: "Install Playwright Chromium (needed for browser steps)."
+    required: false
+    default: "false"
+  upload-artifacts:
+    description: "Upload report.json, junit.xml and sandbox artifacts (screenshots, traces, audit/timeline logs)."
+    required: false
+    default: "true"
+  comment-on-pr:
+    description: "Post/update a summary comment on the pull request (needs github-token with pull-requests: write)."
+    required: false
+    default: "false"
+  artifact-name:
+    description: "Name for the uploaded artifact (set when using the action more than once per job)."
+    required: false
+    default: ""
+  github-token:
+    description: "Token used for the PR comment."
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   status:
-    description: "Final report status: passed | partially_verified | failed."
+    description: "Final report status: passed | partially_verified | failed | error."
     value: ${{ steps.run.outputs.status }}
+  report:
+    description: "Path to the JSON report."
+    value: ${{ steps.run.outputs.report }}
+  junit:
+    description: "Path to the JUnit XML report."
+    value: ${{ steps.run.outputs.junit }}
 
 runs:
   using: "composite"
@@ -29,23 +59,108 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node-version }}
+
     - uses: pnpm/action-setup@v4
       with:
         version: 9
-    - shell: bash
-      run: pnpm install --frozen-lockfile
-    - shell: bash
-      run: pnpm --filter @ai-self-test/mcp-server build && pnpm --filter @ai-self-test/cli build
-    - id: run
+
+    # The toolkit lives in the action's own checkout, not in the caller's repository.
+    - name: Build ai-self-test
       shell: bash
+      working-directory: ${{ github.action_path }}
       run: |
-        set -e
-        REPORT_JSON=$(node apps/cli/dist/index.js run "${{ inputs.contract }}")
-        STATUS=$(echo "$REPORT_JSON" | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{try{console.log(JSON.parse(s).status)}catch(e){console.log('unknown')}})")
-        echo "status=$STATUS" >> "$GITHUB_OUTPUT"
-        echo "## AI Self-Test Report" >> "$GITHUB_STEP_SUMMARY"
-        echo '```json' >> "$GITHUB_STEP_SUMMARY"
-        echo "$REPORT_JSON" >> "$GITHUB_STEP_SUMMARY"
-        echo '```' >> "$GITHUB_STEP_SUMMARY"
-        if [ "$STATUS" = "failed" ]; then exit 1; fi
-        if [ "$STATUS" = "partially_verified" ] && [ "${{ inputs.fail-on-partial }}" = "true" ]; then exit 1; fi
+        pnpm install --frozen-lockfile
+        pnpm -r --filter './apps/*' build
+
+    - name: Install Playwright Chromium
+      if: inputs.install-browsers == 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}/apps/mcp-server
+      run: npx playwright install --with-deps chromium
+
+    - id: run
+      name: Run contract
+      shell: bash
+      # Inputs are passed through env, never interpolated into the script body.
+      env:
+        AIST_CLI: ${{ github.action_path }}/apps/cli/dist/index.js
+        AIST_CONTRACT: ${{ inputs.contract }}
+        AIST_WORKSPACE: ${{ inputs.workspace }}
+        AIST_FAIL_ON_PARTIAL: ${{ inputs.fail-on-partial }}
+        AIST_OUT_DIR: ${{ runner.temp }}/ai-self-test
+      run: |
+        set -uo pipefail
+        mkdir -p "$AIST_OUT_DIR"
+        report="$AIST_OUT_DIR/report.json"
+        junit="$AIST_OUT_DIR/junit.xml"
+        args=(run "$AIST_CONTRACT" --out "$report" --junit "$junit")
+        if [ -n "$AIST_WORKSPACE" ]; then args+=(--workspace "$AIST_WORKSPACE"); fi
+
+        node "$AIST_CLI" "${args[@]}" > /dev/null
+        code=$?
+
+        status=error
+        if [ -s "$report" ]; then
+          status=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status)}catch{console.log("error")}' "$report")
+        fi
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        echo "junit=$junit" >> "$GITHUB_OUTPUT"
+
+        {
+          echo "## AI Self-Test — \`$status\`"
+          if [ -s "$report" ]; then
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const icon = { passed: "✅", failed: "❌", not_run: "⚪", blocked: "⛔", unknown: "❔" };
+              const s = r.summary;
+              console.log(`\n**${r.contract ?? "contract"}** — total ${s.total}, passed ${s.passed}, failed ${s.failed}, not_run ${s.not_run}, blocked ${s.blocked}${s.flaky ? `, flaky ${s.flaky}` : ""}\n`);
+              console.log("| | Level | Check |\n|---|---|---|");
+              for (const c of r.checks) console.log(`| ${icon[c.status] ?? "❔"} | ${c.type} | ${String(c.name).replace(/\|/g, "\\|")}${c.flaky ? " _(flaky)_" : ""} |`);
+              for (const f of r.failures) {
+                console.log(`\n<details><summary>❌ ${f.name}</summary>\n\n\`\`\`\n${f.failures.map((x) => x.message).join("\n").slice(0, 4000)}\n\`\`\`\n</details>`);
+              }
+            ' "$report"
+          else
+            echo ""
+            echo "The CLI did not produce a report (exit $code). Check the step log."
+          fi
+        } > "$AIST_OUT_DIR/summary.md"
+        cat "$AIST_OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+        # Copy sandbox artifacts (screenshots, traces, audit.log, timeline.jsonl) next to the report.
+        if [ -s "$report" ]; then
+          adir=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).artifacts_dir??"")}catch{}' "$report")
+          if [ -n "$adir" ] && [ -d "$adir" ]; then cp -R "$adir" "$AIST_OUT_DIR/sandbox-artifacts" || true; fi
+        fi
+
+        if [ "$status" = "failed" ] || [ "$status" = "error" ]; then exit 1; fi
+        if [ "$status" = "partially_verified" ] && [ "$AIST_FAIL_ON_PARTIAL" = "true" ]; then exit 1; fi
+        exit 0
+
+    - name: Upload report and artifacts
+      if: always() && inputs.upload-artifacts == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name != '' && inputs.artifact-name || format('ai-self-test-{0}', github.job) }}
+        path: ${{ runner.temp }}/ai-self-test
+        if-no-files-found: ignore
+
+    - name: Comment on pull request
+      if: always() && inputs.comment-on-pr == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SUMMARY_FILE: ${{ runner.temp }}/ai-self-test/summary.md
+      run: |
+        [ -s "$SUMMARY_FILE" ] || exit 0
+        { echo "<!-- ai-self-test -->"; cat "$SUMMARY_FILE"; } > "$SUMMARY_FILE.comment"
+        # Update our previous comment instead of stacking new ones.
+        existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+          --jq '.[] | select(.body | startswith("<!-- ai-self-test -->")) | .id' | tail -n1)
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F body=@"$SUMMARY_FILE.comment" > /dev/null
+        else
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$SUMMARY_FILE.comment"
+        fi
