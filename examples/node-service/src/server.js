@@ -26,6 +26,13 @@ async function readBody(req) {
 }
 
 const server = createServer(async (req, res) => {
+  // Access log carries the caller's request id so failures can be traced to log lines.
+  const rid = req.headers["x-request-id"] ?? "-";
+  res.on("finish", () => {
+    const line = `[node-service] request_id=${rid} ${req.method} ${req.url} -> ${res.statusCode}`;
+    if (res.statusCode >= 400) console.error(line);
+    else console.log(line);
+  });
   if (req.url === "/health" && req.method === "GET") {
     return json(res, 200, { status: "ok" });
   }

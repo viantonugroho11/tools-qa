@@ -1,69 +1,64 @@
 import { z } from "zod";
 import { getSandbox } from "../runtime/sandbox.js";
-import { getProcessLogs, type ManagedProcess } from "../execution/process-manager.js";
-import { runCommand } from "../execution/command-executor.js";
+import { readServiceLogs } from "./service-start.js";
 
-export const LogSearchInputSchema = z.object({
-  sandbox_id: z.string(),
-  service: z.string(),
-  pattern: z.string(),
-  kind: z.enum(["regex", "substring"]).default("substring"),
-  limit: z.number().int().positive().default(50),
-});
+export const LogSearchInputSchema = z
+  .object({
+    sandbox_id: z.string(),
+    service: z.string(),
+    pattern: z.string().optional(),
+    kind: z.enum(["regex", "substring"]).default("substring"),
+    request_id: z.string().optional().describe("Restrict to lines containing this request id"),
+    limit: z.number().int().positive().default(50),
+  })
+  .refine((v) => v.pattern !== undefined || v.request_id !== undefined, {
+    message: "pattern or request_id is required",
+  });
 
-export type LogSearchInput = z.infer<typeof LogSearchInputSchema>;
+export type LogSearchInput = z.input<typeof LogSearchInputSchema>;
 
-interface Match {
+export interface LogMatch {
   line: string;
   lineNumber: number;
   stream: "stdout" | "stderr";
 }
 
-export async function logSearch(input: LogSearchInput) {
-  const sb = getSandbox(input.sandbox_id);
-  const svc = sb.services.get(input.service);
-  if (!svc) throw new Error(`service not found: ${input.service}`);
-  const proc = svc as ManagedProcess;
-  let stdout = "";
-  let stderr = "";
-  if (proc.child) {
-    const logs = getProcessLogs(sb, proc.id, 10_000);
-    stdout = logs.stdout;
-    stderr = logs.stderr;
-  } else if ((svc as { kind?: string }).kind === "docker") {
-    const r = await runCommand(sb, {
-      command: `docker logs --tail 10000 ${(svc as { container: string }).container}`,
-    });
-    stdout = r.stdout;
-    stderr = r.stderr;
-  } else if ((svc as { kind?: string }).kind === "compose") {
-    const s = svc as { file: string; service: string };
-    const r = await runCommand(sb, {
-      command: `docker compose -f ${s.file} logs --tail 10000 ${s.service}`,
-    });
-    stdout = r.stdout;
-    stderr = r.stderr;
+export function searchText(
+  text: string,
+  stream: "stdout" | "stderr",
+  matcher: (line: string) => boolean,
+  limit: number,
+): LogMatch[] {
+  const out: LogMatch[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length && out.length < limit; i++) {
+    const l = lines[i]!;
+    if (matcher(l)) out.push({ line: l, lineNumber: i + 1, stream });
   }
+  return out;
+}
 
-  const matcher: (line: string) => boolean =
-    input.kind === "regex"
-      ? ((): ((s: string) => boolean) => {
-          const re = new RegExp(input.pattern);
-          return (s) => re.test(s);
-        })()
-      : (s) => s.includes(input.pattern);
+export async function logSearch(raw: LogSearchInput) {
+  const input = LogSearchInputSchema.parse(raw);
+  const sb = getSandbox(input.sandbox_id);
+  const { stdout, stderr } = await readServiceLogs(sb, input.service, 10_000);
 
-  const scan = (text: string, stream: "stdout" | "stderr"): Match[] => {
-    const out: Match[] = [];
-    const lines = text.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i]!;
-      if (matcher(l)) out.push({ line: l, lineNumber: i + 1, stream });
-      if (out.length >= input.limit) break;
+  let patternMatch: (s: string) => boolean = () => true;
+  if (input.pattern !== undefined) {
+    if (input.kind === "regex") {
+      const re = new RegExp(input.pattern);
+      patternMatch = (s) => re.test(s);
+    } else {
+      const p = input.pattern;
+      patternMatch = (s) => s.includes(p);
     }
-    return out;
-  };
+  }
+  const rid = input.request_id;
+  const matcher = (s: string) => patternMatch(s) && (rid === undefined || s.includes(rid));
 
-  const matches = [...scan(stdout, "stdout"), ...scan(stderr, "stderr")].slice(0, input.limit);
-  return { service: input.service, matchCount: matches.length, matches };
+  const matches = [
+    ...searchText(stdout, "stdout", matcher, input.limit),
+    ...searchText(stderr, "stderr", matcher, input.limit),
+  ].slice(0, input.limit);
+  return { service: input.service, request_id: rid, matchCount: matches.length, matches };
 }

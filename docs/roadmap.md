@@ -1,5 +1,7 @@
 # Roadmap — Extensions to Complete the Toolkit
 
+> **Status (v0.3.0):** every item below is `SHIPPED`. The sections are kept as the design record with their acceptance criteria; the tests named in each release's CHANGELOG entry cover them.
+
 This document catalogs planned extensions to the `ai-self-test` toolkit, grouped by theme and ordered by return-on-investment. Each item names the problem it solves, the surface it adds (new tool, new module, new sample), the acceptance criteria, and its dependencies on other items.
 
 Status legend:
@@ -90,7 +92,7 @@ Status legend:
 
 ---
 
- `kafka_consume` `PLANNED`/ `kafka_consume` `PLANNED`
+### 1.2 `kafka_produce` / `kafka_consume` tools `SHIPPED` (v0.2.1)
 
 **Problem.** Spec explicitly calls out Kafka as an example dependency. No primitive today.
 
@@ -173,8 +175,9 @@ Status legend:
 
 ---
 
-### 2.2 `snapshot` assertion kind `PLANNED`
+### 2.2 `snapshot` assertion kind `SHIPPED`
 
+> Shipped in v0.3.0 — `testing/snapshot.ts`, `assert` kinds `snapshot_matches`/`snapshot_update`.
 **Problem.** Snapshot testing is common; today `assert` can't do it.
 
 **Surface.**
@@ -186,8 +189,9 @@ Status legend:
 
 ---
 
-### 2.3 Timeline recorder `PLANNED`
+### 2.3 Timeline recorder `SHIPPED`
 
+> Shipped in v0.3.0 — `execution/timeline.ts`, `timeline_get`, `report.timeline`.
 **Problem.** Race conditions and startup ordering are hard to debug from stdout dumps.
 
 **Surface.**
@@ -199,8 +203,9 @@ Status legend:
 
 ---
 
-### 2.4 Trace correlation `PLANNED`
+### 2.4 Trace correlation `SHIPPED`
 
+> Shipped in v0.3.0 — `http_request` injects `x-request-id`; `log_search`/`service_logs` `request_id`; `report.failures[].related_evidence`.
 **Problem.** Matching a failing HTTP response to the log line that produced it takes eyeball work.
 
 **Surface.**
@@ -214,8 +219,9 @@ Status legend:
 
 ## Priority 3 — Reliability & performance
 
-### 3.1 Flake detector `PLANNED`
+### 3.1 Flake detector `SHIPPED`
 
+> Shipped in v0.3.0 — `test_run { runs, mode }`.
 **Problem.** Reruns hide flakes. The skill tells the agent not to blindly rerun; the MCP should make deliberate rerun cheap and honest.
 
 **Surface.**
@@ -226,8 +232,9 @@ Status legend:
 
 ---
 
-### 3.2 Retry budget `PLANNED`
+### 3.2 Retry budget `SHIPPED`
 
+> Shipped in v0.3.0 — `consumeRetryBudget` in `execution/test-runner.ts`.
 **Problem.** An agent can loop `test_run` forever. The skill says don't; the MCP should also enforce.
 
 **Surface.**
@@ -238,8 +245,9 @@ Status legend:
 
 ---
 
-### 3.3 Sandbox dependency cache `PLANNED`
+### 3.3 Sandbox dependency cache `SHIPPED`
 
+> Shipped in v0.3.0 — docker runtime cache mounts (`AI_SELF_TEST_CACHE_DIR`, `sandbox_create.cache`).
 **Problem.** Every sandbox re-installs deps. Slow.
 
 **Surface.**
@@ -250,8 +258,9 @@ Status legend:
 
 ---
 
-### 3.4 Parallel `test_run` `PLANNED`
+### 3.4 Parallel `test_run` `SHIPPED`
 
+> Shipped in v0.3.0 — `test_run_batch`.
 **Problem.** Independent test suites run sequentially today.
 
 **Surface.**
@@ -264,7 +273,7 @@ Status legend:
 
 ## Priority 4 — Security hardening
 
-### 4.1 Real container hardening `SHIPPED` (with 0.1; seccomp profile still PLANNED)
+### 4.1 Real container hardening `SHIPPED` (seccomp profile: v0.3.0, opt-in)
 
 **Surface.**
 - `--read-only` rootfs.
@@ -278,8 +287,9 @@ Status legend:
 
 ---
 
-### 4.2 Egress proxy `PLANNED`
+### 4.2 Egress proxy `SHIPPED`
 
+> Shipped in v0.3.0 — `security/egress-proxy.ts` (cooperative on process runtime; see docs/security.md).
 **Problem.** Network policy today is enforced only inside `http_request` (URL string check). A test script that spawns `curl` directly bypasses it.
 
 **Surface.**
@@ -290,8 +300,9 @@ Status legend:
 
 ---
 
-### 4.3 Secret redactor `PLANNED`
+### 4.3 Secret redactor `SHIPPED`
 
+> Shipped in v0.2.0 — `security/secret-redactor.ts`.
 **Problem.** stdout/stderr can leak secrets. Agents ingest them verbatim.
 
 **Surface.**
@@ -303,8 +314,9 @@ Status legend:
 
 ---
 
-### 4.4 Audit log `PLANNED`
+### 4.4 Audit log `SHIPPED`
 
+> Shipped in v0.2.0 command-level; v0.3.0 every tool call with hashed input (`tool-registry.ts`).
 **Problem.** No forensic trail of what the agent asked the MCP to do.
 
 **Surface.**
@@ -318,8 +330,9 @@ Status legend:
 
 ## Priority 5 — Developer experience
 
-### 5.1 Standalone CLI `PLANNED`
+### 5.1 Standalone CLI `SHIPPED`
 
+> Shipped in v0.2.0; v0.3.0 adds `--out/--junit/--strict`, `doctor`, `mcp`.
 **Problem.** Toolkit today requires an MCP client. CI wants a plain command.
 
 **Surface.**
@@ -330,8 +343,9 @@ Status legend:
 
 ---
 
-### 5.2 GitHub Action `PLANNED`
+### 5.2 GitHub Action `SHIPPED`
 
+> Shipped in v0.2.0; v0.3.0 fixes action path + input injection, adds artifacts upload and PR comment.
 **Surface.** `action.yml` at repo root plus a small runner script that:
 - Runs the CLI against the repo's `self-test.yaml`.
 - Uploads artifacts (screenshots, traces).
@@ -341,16 +355,18 @@ Status legend:
 
 ---
 
-### 5.3 Prometheus metrics `PLANNED`
+### 5.3 Prometheus metrics `SHIPPED`
 
+> Shipped in v0.3.0 — `observability/metrics.ts`, `AI_SELF_TEST_METRICS_PORT`.
 **Surface.** Optional HTTP endpoint on `:9090/metrics` when `AI_SELF_TEST_METRICS_PORT` is set: counters for tool calls per tool, histograms for durations, gauges for live sandboxes/processes/services, counter for policy denials by kind.
 
 **Acceptance.** `curl :9090/metrics` after a run shows non-zero values on the relevant series.
 
 ---
 
-### 5.4 MCP client config generator `PLANNED`
+### 5.4 MCP client config generator `SHIPPED`
 
+> Shipped in v0.3.0 — `ai-self-test install-config <claude|claude-code|cursor|windsurf|vscode> [--docker]`.
 **Surface.** `ai-self-test install-config <claude|cursor|windsurf>` — writes the correct block into the user's config file, backing up first.
 
 **Acceptance.** After running for each supported client, the client picks up the server on next launch without manual editing.
@@ -359,8 +375,9 @@ Status legend:
 
 ## Priority 6 — Ecosystem adapters
 
-### 6.1 Framework result normalizers `PLANNED`
+### 6.1 Framework result normalizers `SHIPPED`
 
+> Shipped in v0.3.0 — `testing/parsers.ts` (junit, vitest, jest, playwright, gotest, tap); `test_run.parser` returns `cases`.
 **Problem.** `test_run` today only knows the process exit code. Individual test names, failures, and durations require framework-specific parsing.
 
 **Surface.**
@@ -371,8 +388,9 @@ Status legend:
 
 ---
 
-### 6.2 Contract file loader `PLANNED`
+### 6.2 Contract file loader `SHIPPED`
 
+> Shipped in v0.3.0 — `contract/schema.ts` + `contract/runner.ts`, `contract_run` tool, contract v2.
 **Problem.** `self-test.yaml` is documented as the contract format but isn't executable.
 
 **Surface.**
@@ -383,8 +401,9 @@ Status legend:
 
 ---
 
-### 6.3 Regression baseline store `PLANNED`
+### 6.3 Regression baseline store `SHIPPED`
 
+> Shipped in v0.3.0 — `baseline_save`, `report_diff` (`.sandbox/history/<key>.json`).
 **Problem.** "Did this PR break a previously-passing test?" is a common question.
 
 **Surface.**

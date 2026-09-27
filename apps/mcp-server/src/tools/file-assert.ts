@@ -1,8 +1,7 @@
 import { z } from "zod";
 import fs from "node:fs/promises";
-import path from "node:path";
 import { getSandbox } from "../runtime/sandbox.js";
-import { isPathAllowed } from "../security/filesystem-policy.js";
+import { resolveInWorkspace } from "../security/filesystem-policy.js";
 import { evaluate } from "../testing/assertions.js";
 
 export const FileAssertInputSchema = z.object({
@@ -17,9 +16,12 @@ export type FileAssertInput = z.infer<typeof FileAssertInputSchema>;
 
 export async function fileAssert(input: FileAssertInput) {
   const sb = getSandbox(input.sandbox_id);
-  const abs = path.isAbsolute(input.path) ? input.path : path.join(sb.spec.workspace, input.path);
-  const allow = isPathAllowed(abs, sb.spec.workspace);
-  if (!allow.allowed) return { passed: false, kind: input.kind, message: `path denied: ${allow.reason}` };
+  let abs: string;
+  try {
+    abs = resolveInWorkspace(sb.spec.workspace, input.path);
+  } catch (err) {
+    return { passed: false, kind: input.kind, message: `path denied: ${(err as Error).message}` };
+  }
 
   const exists = await fs
     .access(abs)

@@ -9,19 +9,21 @@ import { testRun } from "../../src/tools/test-run.js";
 import { programRun, programStop } from "../../src/tools/program-run.js";
 import { httpRequest } from "../../src/tools/http-request.js";
 import { assertTool } from "../../src/tools/assert.js";
+import { prerequisite } from "../helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../../..");
 const goDir = path.join(repoRoot, "examples/go-service");
 const cfg = loadConfig();
 
-let hasGo = false;
+let goFound = false;
 try {
   execSync("go version", { stdio: "ignore" });
-  hasGo = true;
+  goFound = true;
 } catch {
-  hasGo = false;
+  goFound = false;
 }
+const hasGo = prerequisite("GO", goFound);
 
 let sandboxId: string;
 let processId: string;

@@ -1,75 +1,139 @@
 # MCP Tools
 
-All tools live under `apps/mcp-server/src/tools/*.ts` and are wired in `server.ts`. Each has a Zod input schema and returns JSON.
+All tools live under `apps/mcp-server/src/tools/*.ts` and are registered in `src/tool-registry.ts`. Each one has a Zod input schema, which `tools/list` exposes as JSON Schema with descriptions, and each returns JSON.
+
+Every call goes through `callTool`, which does three things:
+
+- counts and times the call (Prometheus metrics);
+- for sandbox-scoped calls, appends `{tool, input_hash, exit_status, duration_ms}` to `<artifacts>/<sandbox>/audit.log`, where the raw input is hashed, never stored;
+- records `tool_started` / `tool_finished` on the sandbox timeline.
+
+## Tools
 
 | Tool | Purpose |
 | --- | --- |
 | `project_detect` | Detect languages, test frameworks, infra, and scripts in a workspace. |
-| `sandbox_create` | Create an isolated execution environment; returns `sandbox_id`. |
-| `sandbox_destroy` | Kill processes/services and drop the sandbox. |
-| `command_run` | Run a shell command; policy + timeout + stdout/stderr. |
-| `program_run` | Start a long-lived process with an optional healthcheck. |
-| `program_stop` | Gracefully stop a `program_run` process. |
-| `test_run` | Run a test command (`unit`/`integration`/`api`/`e2e`/`custom`); normalized `TestResult`. |
-| `service_start` | Start a dependency service (compose / docker / process). |
-| `service_stop` | Stop a service started by `service_start`. |
-| `service_logs` | Retrieve logs for a managed service. |
-| `http_request` | HTTP client with production-URL guard and host allowlist. |
-| `browser_run` | Playwright step DSL; screenshots, console, network, trace on failure. |
-| `assert` | Deterministic assertion evaluator. Never uses an LLM. |
-| `report` | Aggregate `TestResult[]` into summary + status (passed/failed/partially_verified). |
-| `test_discover` | Enumerate test files for the detected (or specified) framework; returns file list + filter example. |
-| `file_assert` | Assert file exists/absent/equals/contains/matches/json_schema. Deterministic. |
-| `log_search` | Regex/substring search over a managed service's logs; returns matches with line numbers. |
-| `db_query` | Parameterized SQL against a SQLite file in the sandbox. Refuses production-looking paths. |
-| `coverage_report` | Parse istanbul/gocover/lcov coverage output into a normalized per-file summary. |
-| `browser_install` | Install Playwright browser binaries into the sandbox (chromium/firefox/webkit). |
-| `semantic_evaluate` | LLM-based judgment (OpenAI-compatible endpoint). Always tagged `llm_judgment`; never a deterministic pass. |
-| `kafka_produce` | Produce messages to a Kafka topic (kafkajs). Honors network allowlist on brokers. |
-| `kafka_consume` | Consume a bounded, seek-safe batch from a Kafka topic. Finite — never a live stream. |
+| `test_discover` | Enumerate test files for the detected (or given) framework, plus a filter example. |
+| `sandbox_create` | Create a sandbox. Inputs: `runtime`, `network`, `allowHosts` (wildcards and presets), `ports` (docker), `cache`, `egressProxy`, `timeoutSeconds`. Returns `sandbox_id`, `egress_proxy`, `artifacts_dir`. |
+| `sandbox_destroy` | Stop services, programs, container and proxy. Returns `egress_denials`. |
+| `command_run` | Run a shell command (policy, timeout, workspace-confined `cwd`, scrubbed env, redacted output). |
+| `program_run` / `program_stop` | Long-lived program with optional healthcheck. On the docker runtime it runs *inside* the container. |
+| `service_start` / `service_stop` / `service_logs` | Dependency services (`process`, `docker`, `compose`). `service_logs { request_id }` filters to one request. |
+| `test_run` | Run a test command. See [test_run options](#test_run-options) below. |
+| `test_run_batch` | Run independent tests concurrently (`parallelism`, defaulting to the sandbox CPU limit). Results come back in input order with `wall_ms`. |
+| `http_request` | HTTP with the production guard and the allowlist. Injects `x-request-id` (or your `request_id_header`) and returns it as `request_id`. |
+| `browser_run` | Playwright step DSL. Screenshots, console, network errors, trace. URLs are policy-checked and sub-resources go through the egress proxy. |
+| `browser_install` | Install Playwright browsers. |
+| `assert` | Deterministic assertions, including `snapshot_matches` / `snapshot_update` (needs `sandbox_id` + `name`). |
+| `file_assert` | exists / not_exists / equals / contains / matches / json_schema, confined to the workspace. |
+| `log_search` | Search a service's logs by `pattern` (regex or substring) and/or `request_id`. |
+| `db_query` | Parameterized SQL on a SQLite file inside the workspace. Refuses prod-looking paths. |
+| `coverage_report` | Parse istanbul / Go coverprofile / lcov into a per-file summary. |
+| `kafka_produce` / `kafka_consume` | Bounded Kafka I/O. Brokers are checked against the allowlist. |
+| `semantic_evaluate` | Optional LLM judgment, always `llm_judgment`, never counted as a pass. |
+| `timeline_get` | Ordered, monotonic sandbox events (`sandbox_created`, `process_started`, `healthcheck_passed`, `http_request`/`http_response`, `browser_step`, `test_*`, `egress_denied`, …). Filter with `kinds`, `since_seq`. |
+| `report` | Aggregate results. See [report output](#report-output) below. |
+| `baseline_save` | Persist a report to `.sandbox/history/<key>.json` (`key` defaults to git HEAD) and to `latest.json`. |
+| `report_diff` | Compare two reports (objects, or baseline keys like `latest`). Returns `regressions`, `fixed`, `changed`, `added`, `removed`, `has_regressions`. |
+| `contract_run` | Execute a v1/v2 contract YAML end to end and return the final report. |
+
+### test_run options
+
+- `runs` + `mode`:
+  - `first` stops at the first pass and marks the result flaky if earlier runs failed.
+  - `all` requires every run to pass.
+  - `detect_flake` returns `flake.pass_rate` plus a representative failing run and a representative passing run.
+- `parser` (`junit`, `vitest`, `jest`, `playwright`, `gotest`, `tap`) together with `report_file` produces one `TestResult` per test case in `cases`.
+- The retry budget blocks the 4th identical (command, cwd) call within 60s, returning `status: blocked, reason: retry_budget_exceeded…`.
+
+### report output
+
+- `status`: `failed` if anything failed. It is `partially_verified` if anything was not_run, blocked, unknown, flaky, or if nothing ran at all.
+- `summary` (with `flaky` and `llm_judgments`) and a `cases` summary.
+- `failures[].related_evidence`: evidence that shares a `request_id` with the failure.
+- `timeline`, included when you pass `sandbox_id`.
+- `coverage`, when attached.
 
 ## Assertion kinds
 
-`equals`, `not_equals`, `contains`, `matches` (regex), `json_schema`, `http_status`, `json_path`, `exit_code`, `stdout_contains`, `stdout_not_contains`.
+`equals`, `not_equals`, `contains`, `matches` (regex), `json_schema`, `http_status`, `json_path`, `exit_code`, `stdout_contains`, `stdout_not_contains`, `snapshot_matches`, `snapshot_update`.
+
+The snapshot kinds work like this:
+
+- The first run writes `.sandbox/snapshots/<name>.snap` and passes with `created: true`.
+- A mismatch returns a unified `diff`.
+- Objects are serialized with sorted keys, so key order never causes a false diff.
 
 ## Test result statuses
 
-`passed` | `failed` | `not_run` | `blocked` | `unknown`. The agent must preserve these — never round `not_run` up to `passed`.
+`passed` | `failed` | `not_run` | `blocked` | `unknown`. The agent must preserve these. Never round `not_run` up to `passed`.
+
+## Contract format (v2)
+
+See `examples/contracts/orders-api-v2.yaml` and `apps/mcp-server/src/contract/schema.ts`.
+
+Step kinds:
+
+`command` (`expect_exit`), `test`, `http` (`expect.status/json_path/body_contains/headers/max_duration_ms`), `assert`, `snapshot`, `file_assert`, `service_start`, `service_stop`, `program_start`, `program_stop` (`ref`), `browser`, `log_search` (`expect_matches`), `wait`.
+
+Placeholders:
+
+- `${vars.x}`, `${env.X}` and `${steps.<id>.<path>}` are supported.
+- A value that is exactly one placeholder keeps its type (number, object, …).
+- An unresolved placeholder makes that step `blocked` instead of silently sending a wrong value.
 
 ## MCP client config
 
-Claude Code (`~/.claude.json` or per-project `.mcp.json`):
+Generate it:
+
+```bash
+node apps/cli/dist/index.js install-config <claude|claude-code|cursor|windsurf|vscode> [--docker] [--dry-run]
+```
+
+Or write it by hand:
 
 ```json
 {
   "mcpServers": {
-    "ai-self-test": {
-      "command": "node",
-      "args": ["<repo>/apps/mcp-server/dist/server.js"]
-    }
+    "ai-self-test": { "command": "node", "args": ["<repo>/apps/mcp-server/dist/server.js"] }
   }
 }
 ```
 
-Cursor / generic clients: use the same command; the transport is stdio.
+VS Code uses `{"servers": {"ai-self-test": {"type": "stdio", …}}}` in `.vscode/mcp.json`. For the Docker variant, see [docker.md](docker.md).
 
 ## Config env vars
 
-- `AI_SELF_TEST_RUNTIME=process|docker`
-- `AI_SELF_TEST_TIMEOUT=<seconds>`
-- `AI_SELF_TEST_ARTIFACTS_DIR=<path>`
-- `AI_SELF_TEST_NETWORK_MODE=none|restricted|open`
-- `AI_SELF_TEST_ALLOW_HOSTS=host1,host2`
-- `AI_SELF_TEST_ALLOW_PROD=1` (never set by default)
-- `AI_SELF_TEST_REDACT_PATTERNS=<name>::<regex>[;<name>::<regex>...]` — extra secret-redaction patterns
-- `AI_SELF_TEST_LLM_BASE_URL`, `AI_SELF_TEST_LLM_API_KEY`, `AI_SELF_TEST_LLM_MODEL` — OpenAI-compatible endpoint for `semantic_evaluate`
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AI_SELF_TEST_RUNTIME` | `process` | default runtime |
+| `AI_SELF_TEST_TIMEOUT` | `300` | default command timeout (s) |
+| `AI_SELF_TEST_ARTIFACTS_DIR` | `.sandbox/artifacts` | relative to the workspace |
+| `AI_SELF_TEST_NETWORK_MODE` | `restricted` | `none` / `restricted` / `open` |
+| `AI_SELF_TEST_ALLOW_HOSTS` | — | comma list; `*.example.com`; presets `@package-registries`, `@github`, `@playwright` |
+| `AI_SELF_TEST_ALLOW_PROD` | — | `1` lifts the production guard (http_request, browser_run, egress proxy) |
+| `AI_SELF_TEST_EGRESS_PROXY` | `1` | per-sandbox allowlist proxy when `restricted` |
+| `AI_SELF_TEST_PROXY_BIND` | `127.0.0.1` | proxy listen address |
+| `AI_SELF_TEST_PROXY_CONTAINER_HOST` | `host.docker.internal` | proxy host as seen from docker sandboxes |
+| `AI_SELF_TEST_ENV_SCRUB` | `1` | `0` passes credential-looking host env vars through |
+| `AI_SELF_TEST_ENV_PASSTHROUGH` | — | comma list of env var names to keep despite scrubbing |
+| `AI_SELF_TEST_REDACT_PATTERNS` | — | `<name>::<regex>[;…]` extra output redaction patterns |
+| `AI_SELF_TEST_RETRY_BUDGET` | `3` | identical `test_run` calls per window |
+| `AI_SELF_TEST_RETRY_WINDOW_SECONDS` | `60` | retry budget window |
+| `AI_SELF_TEST_CACHE` / `AI_SELF_TEST_CACHE_DIR` | `1` / `~/.cache/ai-self-test` | shared package-manager caches (docker runtime) |
+| `AI_SELF_TEST_DOCKER_IMAGE` | `aist-sandbox:latest` | sandbox image |
+| `AI_SELF_TEST_HOST_PATH_MAP` | — | `/server/path=/host/path;…` when the server runs in a container |
+| `AI_SELF_TEST_DOCKER_PUBLISH_HOST` | `127.0.0.1` | interface for `sandbox_create.ports` |
+| `AI_SELF_TEST_DOCKER_MATCH_USER` | `1` | run sandbox containers as the invoking uid:gid (Linux) |
+| `AI_SELF_TEST_SECCOMP_PROFILE` | — | seccomp JSON (e.g. `docker/sandbox/seccomp-hardened.json`) |
+| `AI_SELF_TEST_METRICS_PORT` / `_HOST` | — / `127.0.0.1` | Prometheus `/metrics` endpoint |
+| `AI_SELF_TEST_LLM_BASE_URL` / `_API_KEY` / `_MODEL` | — | OpenAI-compatible endpoint for `semantic_evaluate` |
 
-## Docker runtime
+## Metrics
 
-`sandbox_create` with `runtime: "docker"` runs commands inside a per-sandbox container via `docker exec`. Hardening: `--read-only` rootfs, `--tmpfs /tmp` + `/workspace/.sandbox`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, `--memory`, `--cpus` from the sandbox limits. The workspace is bind-mounted at `/workspace`.
+With `AI_SELF_TEST_METRICS_PORT` set, the server exposes these series:
 
-Prerequisites:
-- Docker daemon running. `sandbox_create` fails fast with a clear error otherwise.
-- The sandbox image built: `docker build -t aist-sandbox:latest docker/sandbox`.
-
-`sandbox_destroy` force-removes the container.
+- `aist_tool_calls_total{tool,status}`
+- `aist_tool_duration_seconds{tool}` (histogram)
+- `aist_policy_denials_total{kind}`, where `kind` is one of `command`, `filesystem`, `network`, `production_url`, `egress`, `retry_budget`
+- `aist_sandboxes_live`, `aist_processes_live`, `aist_services_live`

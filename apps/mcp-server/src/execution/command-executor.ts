@@ -4,6 +4,10 @@ import { checkCommand } from "../security/command-policy.js";
 import { redactSecrets } from "../security/secret-redactor.js";
 import { audit } from "./audit-log.js";
 import { dockerExec } from "../runtime/docker-runtime.js";
+import { sanitizeEnv } from "../security/env-policy.js";
+import { proxyEnv } from "../security/egress-proxy.js";
+import { resolveInWorkspace } from "../security/filesystem-policy.js";
+import { metrics } from "../observability/metrics.js";
 
 export interface RunResult {
   status: "passed" | "failed" | "timeout";
@@ -24,6 +28,8 @@ export interface RunOptions {
 export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResult> {
   const policy = checkCommand(opts.command);
   if (!policy.allowed) {
+    metrics.policyDenials.inc({ kind: "command" });
+    audit(sb, { kind: "policy_denied", command: opts.command, reason: policy.reason });
     return {
       status: "failed",
       exitCode: -1,
@@ -34,7 +40,20 @@ export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResu
     };
   }
   const timeoutSec = opts.timeoutSeconds ?? sb.spec.limits.timeoutSeconds;
-  const cwd = opts.cwd ?? sb.spec.workspace;
+  let cwd: string;
+  try {
+    cwd = opts.cwd ? resolveInWorkspace(sb.spec.workspace, opts.cwd) : sb.spec.workspace;
+  } catch (err) {
+    metrics.policyDenials.inc({ kind: "filesystem" });
+    return {
+      status: "failed",
+      exitCode: -1,
+      stdout: "",
+      stderr: `filesystem policy denied: ${(err as Error).message}`,
+      durationMs: 0,
+      timedOut: false,
+    };
+  }
 
   if (sb.spec.runtime === "docker") {
     return runInDocker(sb, opts, timeoutSec);
@@ -42,12 +61,7 @@ export async function runCommand(sb: Sandbox, opts: RunOptions): Promise<RunResu
 
   return new Promise<RunResult>((resolve) => {
     const started = Date.now();
-    const env = {
-      ...process.env,
-      ...(opts.env ?? {}),
-      AI_SELF_TEST_SANDBOX: sb.id,
-      NODE_ENV: process.env.NODE_ENV ?? "test",
-    };
+    const env = { ...sandboxEnv(sb), ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id };
     const child = spawn("/bin/sh", ["-c", opts.command], {
       cwd,
       env,
@@ -102,7 +116,7 @@ async function runInDocker(sb: Sandbox, opts: RunOptions, timeoutSec: number): P
   const started = Date.now();
   const env = { ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id, NODE_ENV: process.env.NODE_ENV ?? "test" };
   try {
-    const r = await dockerExec(sb, opts.command, timeoutSec, env);
+    const r = await dockerExec(sb, opts.command, timeoutSec, env, opts.cwd);
     const durationMs = Date.now() - started;
     const redactedOut = redactSecrets(truncate(r.stdout));
     const redactedErr = redactSecrets(truncate(r.stderr));
@@ -134,6 +148,19 @@ async function runInDocker(sb: Sandbox, opts: RunOptions, timeoutSec: number): P
       timedOut: false,
     };
   }
+}
+
+/**
+ * Environment for a process-runtime child: the host env minus credential-looking
+ * variables, plus egress-proxy routing when the sandbox network is restricted.
+ */
+export function sandboxEnv(sb: Sandbox): Record<string, string> {
+  const { env } = sanitizeEnv(process.env);
+  env.NODE_ENV = process.env.NODE_ENV ?? "test";
+  if (sb.proxy && sb.spec.network.mode === "restricted") {
+    Object.assign(env, proxyEnv(`http://${sb.proxy.host}:${sb.proxy.port}`));
+  }
+  return env;
 }
 
 function truncate(s: string, max = 200_000): string {

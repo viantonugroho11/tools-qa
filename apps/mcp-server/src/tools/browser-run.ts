@@ -3,6 +3,10 @@ import path from "node:path";
 import { getSandbox } from "../runtime/sandbox.js";
 import { saveArtifact } from "../execution/artifact-manager.js";
 import type { Artifact } from "../testing/test-result.js";
+import { checkProductionUrl } from "../security/command-policy.js";
+import { evaluateHost } from "../security/network-policy.js";
+import { record } from "../execution/timeline.js";
+import { metrics } from "../observability/metrics.js";
 
 export const BrowserStepSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("goto"), url: z.string() }),
@@ -35,8 +39,50 @@ interface StepResult {
   screenshot?: Artifact;
 }
 
+/** Every URL the journey will open must pass the same policy as http_request. */
+export function checkBrowserUrls(
+  urls: string[],
+  base: string | undefined,
+  policy: Parameters<typeof evaluateHost>[1],
+  allowProduction = false,
+): string | undefined {
+  for (const raw of urls) {
+    let u: URL;
+    try {
+      u = new URL(raw, base);
+    } catch {
+      return `invalid url: ${raw}`;
+    }
+    if (u.protocol === "about:" || u.protocol === "data:") continue;
+    if (!allowProduction) {
+      const prod = checkProductionUrl(u.href);
+      if (!prod.allowed) return prod.reason;
+    }
+    const host = evaluateHost(u.hostname, policy);
+    if (!host.allowed) return host.reason;
+  }
+  return undefined;
+}
+
 export async function browserRun(input: BrowserRunInput) {
   const sb = getSandbox(input.sandbox_id);
+  const gotoUrls = input.steps.flatMap((s) => (s.action === "goto" ? [s.url] : []));
+  const denied = checkBrowserUrls(
+    input.base_url ? [input.base_url, ...gotoUrls] : gotoUrls,
+    input.base_url,
+    sb.spec.network,
+    sb.spec.allowProduction,
+  );
+  if (denied) {
+    metrics.policyDenials.inc({ kind: "network" });
+    record(sb, "browser_blocked", { reason: denied });
+    return {
+      status: "blocked" as const,
+      reason: denied,
+      steps: [] as StepResult[],
+      artifacts: [] as Artifact[],
+    };
+  }
   let chromium: typeof import("playwright").chromium;
   try {
     ({ chromium } = await import("playwright"));
@@ -49,12 +95,18 @@ export async function browserRun(input: BrowserRunInput) {
     };
   }
 
-  const browser = await chromium.launch({ headless: input.headless });
+  // Sub-resource requests (scripts, XHR) go through the sandbox egress proxy too.
+  const proxy =
+    sb.proxy && sb.spec.network.mode === "restricted"
+      ? { server: `http://${sb.proxy.host}:${sb.proxy.port}`, bypass: "localhost,127.0.0.1,::1" }
+      : undefined;
+  const browser = await chromium.launch({ headless: input.headless, proxy });
   const context = await browser.newContext({ baseURL: input.base_url });
   if (input.trace) {
     await context.tracing.start({ screenshots: true, snapshots: true });
   }
   const page = await context.newPage();
+  page.on("domcontentloaded", () => record(sb, "browser_dom_ready", { url: page.url() }));
   page.setDefaultTimeout(input.timeout_ms);
 
   const console_messages: string[] = [];
@@ -110,6 +162,7 @@ export async function browserRun(input: BrowserRunInput) {
         }
       }
       results.push({ index: i, action: step.action, status: "passed" });
+      record(sb, "browser_step", { index: i, action: step.action, status: "passed", url: page.url() });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       overallStatus = "failed";
@@ -121,6 +174,7 @@ export async function browserRun(input: BrowserRunInput) {
         artifacts.push(art);
       }
       results.push({ index: i, action: step.action, status: "failed", message, screenshot: art });
+      record(sb, "browser_step", { index: i, action: step.action, status: "failed", url: failureUrl, message });
       break;
     }
   }

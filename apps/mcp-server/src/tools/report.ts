@@ -1,62 +1,142 @@
 import { z } from "zod";
-import type { TestResult, Artifact } from "../testing/test-result.js";
+import type { Artifact } from "../testing/test-result.js";
+import { findSandbox } from "../runtime/sandbox.js";
 
-export const ReportInputSchema = z.object({
-  results: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      type: z.enum(["unit", "integration", "api", "e2e", "custom"]),
-      status: z.enum(["passed", "failed", "not_run", "blocked", "unknown"]),
-      durationMs: z.number().optional(),
-      exitCode: z.number().optional(),
-      failures: z.array(z.object({ message: z.string(), location: z.string().optional() })).optional(),
-      artifacts: z
-        .array(
-          z.object({
-            name: z.string(),
-            path: z.string(),
-            contentType: z.string().optional(),
-            sizeBytes: z.number().optional(),
-          }),
-        )
-        .optional(),
-    }),
-  ),
-  evidence: z.array(z.object({ kind: z.string(), data: z.unknown(), timestamp: z.string() })).optional(),
-  notes: z.string().optional(),
+const StatusSchema = z.enum(["passed", "failed", "not_run", "blocked", "unknown"]);
+const TypeSchema = z.enum(["unit", "integration", "api", "e2e", "custom"]);
+const FailureSchema = z.object({
+  message: z.string(),
+  location: z.string().optional(),
+  request_id: z.string().optional(),
+});
+const ArtifactSchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  contentType: z.string().optional(),
+  sizeBytes: z.number().optional(),
+});
+const CaseSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: TypeSchema,
+  status: StatusSchema,
+  durationMs: z.number().optional(),
+  failures: z.array(FailureSchema).optional(),
 });
 
-export type ReportInput = z.infer<typeof ReportInputSchema>;
+export const ReportResultSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    type: TypeSchema,
+    status: StatusSchema,
+    durationMs: z.number().optional(),
+    exitCode: z.number().optional(),
+    failures: z.array(FailureSchema).optional(),
+    artifacts: z.array(ArtifactSchema).optional(),
+    flaky: z.boolean().optional(),
+    cases: z.array(CaseSchema).optional(),
+    request_ids: z.array(z.string()).optional().describe("request ids this check exercised (trace correlation)"),
+  })
+  .passthrough();
 
-export function report(input: ReportInput) {
-  const results = input.results as TestResult[];
+export const ReportInputSchema = z.object({
+  results: z.array(ReportResultSchema),
+  evidence: z.array(z.object({ kind: z.string(), data: z.unknown(), timestamp: z.string() })).optional(),
+  notes: z.string().optional(),
+  sandbox_id: z.string().optional().describe("include this sandbox's timeline inline"),
+  coverage: z.unknown().optional().describe("coverage_report output to attach"),
+});
+
+export type ReportInput = z.input<typeof ReportInputSchema>;
+export type ReportResult = z.infer<typeof ReportResultSchema>;
+export type FinalStatus = "passed" | "failed" | "partially_verified";
+
+/** Collect every request id mentioned by a result (explicit list + per-failure ids). */
+function requestIdsOf(r: ReportResult): string[] {
+  const ids = new Set<string>(r.request_ids ?? []);
+  for (const f of r.failures ?? []) if (f.request_id) ids.add(f.request_id);
+  return [...ids];
+}
+
+export function report(raw: ReportInput) {
+  const input = ReportInputSchema.parse(raw);
+  const results = input.results;
+  const evidence = input.evidence ?? [];
   const total = results.length;
+  const count = (s: string) => results.filter((r) => r.status === s).length;
+  const flakyCount = results.filter((r) => r.flaky).length;
   const summary = {
     total,
-    passed: results.filter((r) => r.status === "passed").length,
-    failed: results.filter((r) => r.status === "failed").length,
-    not_run: results.filter((r) => r.status === "not_run").length,
-    blocked: results.filter((r) => r.status === "blocked").length,
-    unknown: results.filter((r) => r.status === "unknown").length,
+    passed: count("passed"),
+    failed: count("failed"),
+    not_run: count("not_run"),
+    blocked: count("blocked"),
+    unknown: count("unknown"),
+    flaky: flakyCount,
+    // llm_judgment evidence is informational; it never contributes to `passed`.
+    llm_judgments: evidence.filter((e) => e.kind === "llm_judgment").length,
   };
-  const status: "passed" | "failed" | "partially_verified" =
+
+  const cases = results.flatMap((r) => r.cases ?? []);
+  const caseSummary =
+    cases.length > 0
+      ? {
+          total: cases.length,
+          passed: cases.filter((c) => c.status === "passed").length,
+          failed: cases.filter((c) => c.status === "failed").length,
+          not_run: cases.filter((c) => c.status === "not_run").length,
+        }
+      : undefined;
+
+  const status: FinalStatus =
     summary.failed > 0
       ? "failed"
-      : summary.not_run > 0 || summary.blocked > 0 || summary.unknown > 0
+      : total === 0 || summary.not_run > 0 || summary.blocked > 0 || summary.unknown > 0 || flakyCount > 0
         ? "partially_verified"
         : "passed";
+
   const failures = results
-    .filter((r) => r.status === "failed")
-    .map((r) => ({ id: r.id, name: r.name, type: r.type, failures: r.failures ?? [] }));
+    .filter((r) => r.status === "failed" || r.status === "blocked")
+    .map((r) => {
+      const ids = requestIdsOf(r);
+      const related =
+        ids.length > 0
+          ? evidence.filter((e) => {
+              const text = JSON.stringify(e.data ?? "");
+              return ids.some((id) => text.includes(id));
+            })
+          : [];
+      return {
+        id: r.id,
+        name: r.name,
+        type: r.type,
+        status: r.status,
+        failures: r.failures ?? [],
+        request_ids: ids.length ? ids : undefined,
+        related_evidence: related.length ? related : undefined,
+      };
+    });
   const artifacts: Artifact[] = results.flatMap((r) => r.artifacts ?? []);
+  const sb = input.sandbox_id ? findSandbox(input.sandbox_id) : undefined;
+
   return {
     status,
     summary,
-    checks: results.map((r) => ({ id: r.id, name: r.name, type: r.type, status: r.status, durationMs: r.durationMs })),
+    cases: caseSummary,
+    checks: results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      type: r.type,
+      status: r.status,
+      durationMs: r.durationMs,
+      flaky: r.flaky || undefined,
+    })),
     failures,
     artifacts,
-    evidence: input.evidence ?? [],
-    notes: input.notes,
+    coverage: input.coverage,
+    evidence,
+    timeline: sb ? sb.timeline : undefined,
+    notes: total === 0 ? [input.notes, "no checks were executed"].filter(Boolean).join("; ") : input.notes,
   };
 }

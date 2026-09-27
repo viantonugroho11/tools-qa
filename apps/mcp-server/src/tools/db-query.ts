@@ -1,7 +1,6 @@
 import { z } from "zod";
-import path from "node:path";
 import { getSandbox } from "../runtime/sandbox.js";
-import { isPathAllowed } from "../security/filesystem-policy.js";
+import { resolveInWorkspace } from "../security/filesystem-policy.js";
 import { checkProductionUrl } from "../security/command-policy.js";
 
 export const DbQueryInputSchema = z.object({
@@ -16,17 +15,18 @@ export type DbQueryInput = z.infer<typeof DbQueryInputSchema>;
 
 export async function dbQuery(input: DbQueryInput) {
   const sb = getSandbox(input.sandbox_id);
-  const file = path.isAbsolute(input.connection.file)
-    ? input.connection.file
-    : path.join(sb.spec.workspace, input.connection.file);
+  let file: string;
+  try {
+    file = resolveInWorkspace(sb.spec.workspace, input.connection.file);
+  } catch (err) {
+    return { error: (err as Error).message, blocked: true };
+  }
 
   if (/prod/i.test(file)) {
     return { error: "database path looks like production", blocked: true };
   }
   const prodCheck = checkProductionUrl(file);
   if (!prodCheck.allowed) return { error: prodCheck.reason, blocked: true };
-  const pathCheck = isPathAllowed(file, sb.spec.workspace);
-  if (!pathCheck.allowed) return { error: pathCheck.reason, blocked: true };
 
   let Database: new (path: string) => {
     prepare: (sql: string) => {

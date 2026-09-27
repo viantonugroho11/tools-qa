@@ -1,43 +1,105 @@
 import { describe, it, expect, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/config/config.js";
 import { sandboxCreate } from "../../src/tools/sandbox-create.js";
 import { sandboxDestroy } from "../../src/tools/sandbox-destroy.js";
 import { commandRun } from "../../src/tools/command-run.js";
+import { programRun, programStop } from "../../src/tools/program-run.js";
+import { httpRequest } from "../../src/tools/http-request.js";
 import { dockerAvailable } from "../../src/runtime/docker-runtime.js";
+import { nodeSample, prerequisite, repoRoot } from "../helpers.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, "../../../..");
-const sampleDir = path.join(repoRoot, "examples/node-service");
 const cfg = loadConfig();
-const hasDocker = dockerAvailable();
-
-let sandboxId: string | undefined;
+const hasDocker = prerequisite("DOCKER", dockerAvailable());
+const ids: string[] = [];
 
 afterAll(async () => {
-  if (sandboxId) await sandboxDestroy({ sandbox_id: sandboxId });
+  for (const id of ids) await sandboxDestroy({ sandbox_id: id }).catch(() => undefined);
 });
 
 describe("docker runtime availability guard", () => {
-  it("sandbox_create with runtime=docker fails clearly when daemon is down", async () => {
-    if (hasDocker) {
-      expect(hasDocker).toBe(true);
-      return;
-    }
-    await expect(sandboxCreate({ workspace: sampleDir, runtime: "docker" }, cfg)).rejects.toThrow(
+  it.skipIf(hasDocker)("sandbox_create with runtime=docker fails clearly when daemon is down", async () => {
+    await expect(sandboxCreate({ workspace: nodeSample, runtime: "docker" }, cfg)).rejects.toThrow(
       /docker daemon is unavailable/,
     );
   });
 });
 
 describe.runIf(hasDocker)("docker runtime real isolation", () => {
-  it("runs a command inside the container with a different hostname than host", async () => {
-    const sb = await sandboxCreate({ workspace: sampleDir, runtime: "docker" }, cfg);
-    sandboxId = sb.sandbox_id;
-    const r = await commandRun({ sandbox_id: sb.sandbox_id, command: "hostname" });
+  it("runs commands inside the container, not on the host", async () => {
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker" }, cfg);
+    ids.push(sb.sandbox_id);
+    const r = await commandRun({
+      sandbox_id: sb.sandbox_id,
+      command: "hostname && pwd && cat /proc/1/cmdline | tr '\\0' ' '",
+    });
     expect(r.status).toBe("passed");
-    expect(r.stdout.trim()).not.toBe(os.hostname());
+    const [host, cwd, pid1] = r.stdout.trim().split("\n");
+    expect(host).not.toBe(os.hostname());
+    expect(cwd).toBe("/workspace");
+    expect(pid1).toContain("sleep");
+    const sub = await commandRun({ sandbox_id: sb.sandbox_id, command: "pwd", cwd: "src" });
+    expect(sub.stdout.trim()).toBe("/workspace/src");
+  }, 120_000);
+
+  it("denies privileged syscalls and keeps the rootfs read-only", async () => {
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker" }, cfg);
+    ids.push(sb.sandbox_id);
+    for (const cmd of ["mount -t tmpfs none /mnt", "unshare -r true", "touch /usr/pwned", "mknod /tmp/x c 1 3"]) {
+      const r = await commandRun({ sandbox_id: sb.sandbox_id, command: cmd });
+      expect(r.status, cmd).toBe("failed");
+    }
+    const tmp = await commandRun({ sandbox_id: sb.sandbox_id, command: "touch /tmp/ok && echo ok" });
+    expect(tmp.stdout.trim()).toBe("ok");
+  }, 120_000);
+
+  it("hardened seccomp profile is accepted when configured", async () => {
+    const hardened = loadConfig({
+      ...process.env,
+      AI_SELF_TEST_SECCOMP_PROFILE: path.join(repoRoot, "docker/sandbox/seccomp-hardened.json"),
+    });
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker" }, hardened);
+    ids.push(sb.sandbox_id);
+    const r = await commandRun({ sandbox_id: sb.sandbox_id, command: "node -e 'console.log(1+1)'" });
+    expect(r.stdout.trim()).toBe("2");
+  }, 120_000);
+
+  it("program_run starts the service inside the container and publishes the port", async () => {
+    const port = 4900 + Math.floor(Math.random() * 90);
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker", ports: [port] }, cfg);
+    ids.push(sb.sandbox_id);
+    const p = await programRun({
+      sandbox_id: sb.sandbox_id,
+      command: "node src/server.js",
+      env: { PORT: String(port) },
+      healthcheck: `http://127.0.0.1:${port}/health`,
+      timeout_seconds: 60,
+    });
+    const r = await httpRequest({ sandbox_id: sb.sandbox_id, method: "GET", url: `http://127.0.0.1:${port}/health` });
+    expect((r as { status?: number }).status).toBe(200);
+    const ps = await commandRun({ sandbox_id: sb.sandbox_id, command: "ps -eo args" });
+    expect(ps.stdout).toContain("node src/server.js");
+    await programStop({ sandbox_id: sb.sandbox_id, process_id: p.process_id });
+    const after = await commandRun({ sandbox_id: sb.sandbox_id, command: "ps -eo args" });
+    expect(after.stdout).not.toContain("node src/server.js");
+  }, 180_000);
+
+  it("network=none has no egress at all", async () => {
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker", network: "none" }, cfg);
+    ids.push(sb.sandbox_id);
+    const r = await commandRun({ sandbox_id: sb.sandbox_id, command: "curl -sS --max-time 5 https://example.com" });
+    expect(r.status).toBe("failed");
+  }, 120_000);
+
+  it("restricted network routes curl through the egress proxy and denies unknown hosts", async () => {
+    const sb = await sandboxCreate({ workspace: nodeSample, runtime: "docker", network: "restricted" }, cfg);
+    ids.push(sb.sandbox_id);
+    const r = await commandRun({
+      sandbox_id: sb.sandbox_id,
+      command: "curl -sS --max-time 10 https://random.example.com",
+    });
+    expect(r.status).toBe("failed");
+    expect(r.stderr).toMatch(/403|CONNECT/i);
   }, 120_000);
 });

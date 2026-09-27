@@ -1,0 +1,16 @@
+# Deliberately wrong expectation. CI runs this and REQUIRES the result to be "failed":
+# it proves the toolkit reports a regression instead of rounding it up to a pass.
+version: 2
+name: orders-negative
+workspace: ../../node-service
+steps:
+  - kind: program_start
+    command: PORT=4212 node src/server.js
+    port: 4212
+    healthcheck: http://localhost:4212/health
+  - kind: http
+    name: negative amount must NOT be accepted (bug simulation expects 201)
+    method: POST
+    url: http://localhost:4212/orders
+    body: { product_id: "P-1", amount: -1 }
+    expect: { status: 201 }

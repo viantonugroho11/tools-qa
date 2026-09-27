@@ -7,13 +7,22 @@ export function zodToJsonSchema(schema: z.ZodTypeAny): JsonSchema {
 }
 
 function convert(s: z.ZodTypeAny): JsonSchema {
+  const out = convertInner(s);
+  const description = (s as { description?: string }).description;
+  if (description && out.description === undefined) out.description = description;
+  return out;
+}
+
+function convertInner(s: z.ZodTypeAny): JsonSchema {
   const def = (s._def ?? {}) as { typeName?: string } & Record<string, unknown>;
   const tn = def.typeName;
   switch (tn) {
     case "ZodString":
       return { type: "string" };
-    case "ZodNumber":
-      return { type: "number" };
+    case "ZodNumber": {
+      const checks = (def as unknown as { checks?: Array<{ kind: string }> }).checks ?? [];
+      return { type: checks.some((c) => c.kind === "int") ? "integer" : "number" };
+    }
     case "ZodBoolean":
       return { type: "boolean" };
     case "ZodNull":
@@ -29,8 +38,11 @@ function convert(s: z.ZodTypeAny): JsonSchema {
       return { const: (def as unknown as { value: unknown }).value };
     case "ZodOptional":
       return convert((def as unknown as { innerType: z.ZodTypeAny }).innerType);
-    case "ZodDefault":
-      return convert((def as unknown as { innerType: z.ZodTypeAny }).innerType);
+    case "ZodDefault": {
+      const inner = convert((def as unknown as { innerType: z.ZodTypeAny }).innerType);
+      const dv = (def as unknown as { defaultValue: () => unknown }).defaultValue();
+      return dv !== undefined && (typeof dv !== "object" || Array.isArray(dv)) ? { ...inner, default: dv } : inner;
+    }
     case "ZodNullable": {
       const inner = convert((def as unknown as { innerType: z.ZodTypeAny }).innerType);
       return { anyOf: [inner, { type: "null" }] };
