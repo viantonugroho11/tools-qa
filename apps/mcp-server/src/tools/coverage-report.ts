@@ -1,7 +1,7 @@
 import { z } from "zod";
-import path from "node:path";
 import fs from "node:fs/promises";
 import { getSandbox } from "../runtime/sandbox.js";
+import { resolveInWorkspace } from "../security/filesystem-policy.js";
 
 export const CoverageReportInputSchema = z.object({
   sandbox_id: z.string(),
@@ -100,7 +100,7 @@ async function parseLcov(file: string): Promise<Aggregate> {
 
 export async function coverageReport(input: CoverageReportInput) {
   const sb = getSandbox(input.sandbox_id);
-  const abs = path.isAbsolute(input.path) ? input.path : path.join(sb.spec.workspace, input.path);
+  const abs = resolveInWorkspace(sb.spec.workspace, input.path);
   switch (input.format) {
     case "istanbul":
       return parseIstanbul(abs);
