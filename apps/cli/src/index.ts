@@ -1,224 +1,231 @@
 #!/usr/bin/env node
 import fs from "node:fs/promises";
 import path from "node:path";
-import { parse } from "yaml";
-import {
-  loadConfig,
-  sandboxCreate,
-  sandboxDestroy,
-  commandRun,
-  testRun,
-  httpRequest,
-  assertTool,
-  report,
-  projectDetect,
-  serviceStart,
-  serviceStop,
-  programRun,
-  programStop,
-} from "@ai-self-test/mcp-server";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { loadConfig, projectDetect, runContractFile, VERSION } from "@ai-self-test/mcp-server";
+import { CLIENTS, installConfig, serverEntry, type Client } from "./install-config.js";
+import { formatSummary, toJUnit, type CliReport } from "./format.js";
+import { parseFlags, type Flags } from "./flags.js";
 
-interface Contract {
-  name: string;
-  workspace?: string;
-  objective?: string[];
-  invariants?: string[];
-  test_levels?: string[];
-  steps?: Array<{
-    kind: "command" | "test" | "http" | "assert" | "service_start" | "service_stop" | "program_start" | "program_stop";
-    [k: string]: unknown;
-  }>;
+const USAGE = `ai-self-test v${VERSION} — self-test toolkit CLI
+
+Usage:
+  ai-self-test run <contract.yaml> [--out report.json] [--junit junit.xml] [--workspace <dir>] [--quiet]
+      Execute a self-test contract (v1 or v2). JSON report on stdout, human summary on stderr.
+      Exit 0 = passed | partially_verified (unless --strict), 1 = failed, 2 = usage/contract error.
+  ai-self-test detect [<workspace>]          Run project_detect and print the JSON
+  ai-self-test doctor                        Check host prerequisites (node, docker, image, playwright, go)
+  ai-self-test mcp                           Start the MCP server on stdio (same as ai-self-test-mcp)
+  ai-self-test mcp-config [--docker]         Print a client config snippet
+  ai-self-test install-config <client> [--docker] [--dry-run] [--file <path>] [--name <server-name>]
+      Write the server into a client's config (backup first). Clients: ${CLIENTS.join(", ")}
+  ai-self-test version                       Print version
+
+Env vars: see docs/mcp-tools.md#config-env-vars
+`;
+
+function usage(code = 2): never {
+  process.stderr.write(USAGE);
+  process.exit(code);
 }
 
-async function usage(): Promise<never> {
-  process.stderr.write(
-    [
-      "ai-self-test — self-test toolkit CLI",
-      "",
-      "Usage:",
-      "  ai-self-test run <contract.yaml>       Execute a self-test contract",
-      "  ai-self-test detect [<workspace>]      Run project_detect and print the JSON",
-      "  ai-self-test doctor                    Check host prerequisites (node, docker, playwright)",
-      "  ai-self-test version                   Print CLI version",
-      "",
-      "Env vars: AI_SELF_TEST_RUNTIME, AI_SELF_TEST_TIMEOUT,",
-      "          AI_SELF_TEST_NETWORK_MODE, AI_SELF_TEST_ALLOW_HOSTS, AI_SELF_TEST_ARTIFACTS_DIR",
-      "",
-    ].join("\n"),
-  );
-  process.exit(2);
-}
-
-async function runContract(file: string): Promise<number> {
-  const abs = path.resolve(file);
-  const raw = await fs.readFile(abs, "utf8");
-  const contract = parse(raw) as Contract;
-  const contractDir = path.dirname(abs);
-  const workspace = contract.workspace
-    ? path.isAbsolute(contract.workspace)
-      ? contract.workspace
-      : path.resolve(contractDir, contract.workspace)
-    : contractDir;
-  const cfg = loadConfig();
-  const sb = await sandboxCreate({ workspace }, cfg);
-  const results: unknown[] = [];
-  const evidence: unknown[] = [];
-  const startedProcs: string[] = [];
-  const startedServices: string[] = [];
+function serverJsPath(): string {
+  const require = createRequire(import.meta.url);
   try {
-    for (const step of contract.steps ?? []) {
-      switch (step.kind) {
-        case "command": {
-          const r = await commandRun({
-            sandbox_id: sb.sandbox_id,
-            command: step.command as string,
-            timeout_seconds: step.timeout_seconds as number | undefined,
-          });
-          evidence.push({ kind: "command", data: r, timestamp: new Date().toISOString() });
-          break;
-        }
-        case "test": {
-          const r = await testRun({
-            sandbox_id: sb.sandbox_id,
-            type: (step.type as "unit" | "integration" | "api" | "e2e" | "custom") ?? "custom",
-            command: step.command as string,
-            timeout_seconds: step.timeout_seconds as number | undefined,
-            name: step.name as string | undefined,
-          });
-          results.push(r);
-          break;
-        }
-        case "http": {
-          const r = await httpRequest({
-            sandbox_id: sb.sandbox_id,
-            method: (step.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS") ?? "GET",
-            url: step.url as string,
-            body: step.body as Record<string, unknown> | string | undefined,
-            headers: step.headers as Record<string, string> | undefined,
-          });
-          evidence.push({ kind: "http", data: r, timestamp: new Date().toISOString() });
-          if (step.expect_status !== undefined) {
-            const a = assertTool({
-              kind: "http_status",
-              actual: (r as { status?: number }).status,
-              expected: step.expect_status,
-            });
-            evidence.push({ kind: "assert", data: a, timestamp: new Date().toISOString() });
-          }
-          break;
-        }
-        case "assert": {
-          const a = assertTool({
-            kind:
-              (step.assert_kind as
-                | "equals"
-                | "contains"
-                | "http_status"
-                | "json_path"
-                | "matches"
-                | "stdout_contains"
-                | "stdout_not_contains"
-                | "exit_code"
-                | "json_schema"
-                | "not_equals") ?? "equals",
-            actual: step.actual,
-            expected: step.expected,
-            path: step.path as string | undefined,
-            schema: step.schema,
-          });
-          evidence.push({ kind: "assert", data: a, timestamp: new Date().toISOString() });
-          break;
-        }
-        case "service_start": {
-          await serviceStart({
-            sandbox_id: sb.sandbox_id,
-            name: step.name as string,
-            kind: (step.type as "compose" | "docker" | "process") ?? "process",
-            command: step.command as string | undefined,
-            image: step.image as string | undefined,
-            composeFile: step.compose_file as string | undefined,
-            composeService: step.compose_service as string | undefined,
-          });
-          startedServices.push(step.name as string);
-          break;
-        }
-        case "service_stop": {
-          await serviceStop({ sandbox_id: sb.sandbox_id, name: step.name as string });
-          break;
-        }
-        case "program_start": {
-          const p = await programRun({
-            sandbox_id: sb.sandbox_id,
-            command: step.command as string,
-            port: step.port as number | undefined,
-            healthcheck: step.healthcheck as string | undefined,
-            timeout_seconds: step.timeout_seconds as number | undefined,
-          });
-          startedProcs.push(p.process_id);
-          break;
-        }
-        case "program_stop": {
-          await programStop({ sandbox_id: sb.sandbox_id, process_id: step.process_id as string });
-          break;
-        }
-        default:
-          process.stderr.write(`unknown step kind: ${step.kind}\n`);
-      }
-    }
-  } finally {
-    for (const pid of startedProcs) {
-      await programStop({ sandbox_id: sb.sandbox_id, process_id: pid }).catch(() => undefined);
-    }
-    for (const svc of startedServices) {
-      await serviceStop({ sandbox_id: sb.sandbox_id, name: svc }).catch(() => undefined);
-    }
+    return require.resolve("@ai-self-test/mcp-server/server");
+  } catch {
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../mcp-server/dist/server.js");
   }
-  const finalReport = report({ results: results as never, evidence: evidence as never });
-  process.stdout.write(JSON.stringify(finalReport, null, 2) + "\n");
-  await sandboxDestroy({ sandbox_id: sb.sandbox_id });
-  return finalReport.status === "passed" ? 0 : finalReport.status === "partially_verified" ? 0 : 1;
 }
 
-async function detect(workspace?: string): Promise<number> {
-  const ws = path.resolve(workspace ?? process.cwd());
-  const info = await projectDetect({ workspace: ws });
-  process.stdout.write(JSON.stringify(info, null, 2) + "\n");
+async function run(flags: Flags): Promise<number> {
+  const file = flags._[1];
+  if (!file) usage();
+  const cfg = loadConfig();
+  let rep: CliReport;
+  try {
+    rep = (await runContractFile(file, cfg, {
+      workspace: typeof flags.workspace === "string" ? path.resolve(flags.workspace) : undefined,
+      onStep: flags.quiet
+        ? undefined
+        : (i, step, outcome) =>
+            process.stderr.write(`  [${String(i + 1).padStart(2)}] ${step.kind.padEnd(13)} ${outcome}\n`),
+    })) as unknown as CliReport;
+  } catch (err) {
+    process.stderr.write(`ai-self-test: ${err instanceof Error ? err.message : err}\n`);
+    return 2;
+  }
+  const json = JSON.stringify(rep, null, 2) + "\n";
+  process.stdout.write(json);
+  if (typeof flags.out === "string") await fs.writeFile(flags.out, json);
+  if (typeof flags.junit === "string") await fs.writeFile(flags.junit, toJUnit(rep));
+  if (!flags.quiet) process.stderr.write(formatSummary(rep));
+  if (rep.status === "failed") return 1;
+  if (rep.status === "partially_verified" && flags.strict) return 1;
   return 0;
+}
+
+function probe(cmd: string, args: string[]): string | undefined {
+  try {
+    return execFileSync(cmd, args, { stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 })
+      .toString()
+      .trim();
+  } catch {
+    return undefined;
+  }
 }
 
 async function doctor(): Promise<number> {
   const cfg = loadConfig();
-  const out: Record<string, string> = {
-    node: process.version,
+  const checks: Array<{ name: string; ok: boolean; detail: string; required: boolean }> = [];
+  const major = Number(process.versions.node.split(".")[0]);
+  checks.push({
+    name: "node",
+    ok: major >= 20,
+    detail: process.version + (major >= 20 ? "" : " (need >= 20)"),
+    required: true,
+  });
+  const dockerVer = probe("docker", ["version", "--format", "{{.Server.Version}}"]);
+  checks.push({
+    name: "docker daemon",
+    ok: !!dockerVer,
+    detail: dockerVer ?? "unavailable (docker runtime + service_start kind=docker disabled)",
+    required: cfg.defaultRuntime === "docker",
+  });
+  if (dockerVer) {
+    const img = probe("docker", ["image", "inspect", "--format", "{{.Id}}", cfg.docker.image]);
+    checks.push({
+      name: "sandbox image",
+      ok: !!img,
+      detail: img
+        ? cfg.docker.image
+        : `${cfg.docker.image} missing — docker build -t ${cfg.docker.image} docker/sandbox`,
+      required: cfg.defaultRuntime === "docker",
+    });
+  }
+  let pw: string | undefined;
+  try {
+    // Resolve playwright the way the MCP server does (it is the server's dependency, not the CLI's).
+    const fromServer = createRequire(serverJsPath());
+    const { chromium } = fromServer("playwright") as {
+      chromium: {
+        launch(o: { headless: boolean; timeout: number }): Promise<{ close(): Promise<void>; version(): string }>;
+      };
+    };
+    const browser = await chromium.launch({ headless: true, timeout: 15_000 });
+    pw = `chromium ${browser.version()}`;
+    await browser.close();
+  } catch {
+    pw = undefined;
+  }
+  checks.push({
+    name: "playwright chromium",
+    ok: !!pw,
+    detail: pw ?? "not installed — npx playwright install chromium (browser_run returns not_run)",
+    required: false,
+  });
+  const go = probe("go", ["version"]);
+  checks.push({ name: "go", ok: !!go, detail: go ?? "not found (Go projects cannot be tested)", required: false });
+  const inContainer = await fs
+    .access("/.dockerenv")
+    .then(() => true)
+    .catch(() => false);
+  if (inContainer) {
+    const sock = await fs
+      .access("/var/run/docker.sock")
+      .then(() => true)
+      .catch(() => false);
+    checks.push({
+      name: "running in container",
+      ok: cfg.defaultRuntime !== "docker" || sock,
+      detail: sock
+        ? `docker.sock mounted; host path map: ${cfg.docker.hostPathMap.map((m) => `${m.from}=${m.to}`).join(";") || "(none — mount the workspace at the same path as on the host)"}`
+        : "no /var/run/docker.sock — only the process runtime is available",
+      required: cfg.defaultRuntime === "docker",
+    });
+  }
+  const summary = {
+    version: VERSION,
     runtime: cfg.defaultRuntime,
     network: cfg.network.mode,
-    timeout: String(cfg.defaultTimeoutSeconds),
+    egress_proxy: cfg.proxy.enabled,
+    timeout: cfg.defaultTimeoutSeconds,
+    checks,
   };
-  process.stdout.write(JSON.stringify(out, null, 2) + "\n");
-  return 0;
+  process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+  for (const c of checks)
+    process.stderr.write(`${c.ok ? "✔" : c.required ? "✘" : "!"} ${c.name.padEnd(20)} ${c.detail}\n`);
+  return checks.some((c) => c.required && !c.ok) ? 1 : 0;
 }
 
 async function main() {
-  const [cmd, ...args] = process.argv.slice(2);
+  const flags = parseFlags(process.argv.slice(2));
+  const cmd = flags._[0];
   switch (cmd) {
-    case "run": {
-      if (!args[0]) return usage();
-      const code = await runContract(args[0]);
-      process.exit(code);
+    case "run":
+      process.exit(await run(flags));
+      break;
+    case "detect": {
+      const ws = path.resolve(flags._[1] ?? process.cwd());
+      process.stdout.write(JSON.stringify(await projectDetect({ workspace: ws }), null, 2) + "\n");
+      process.exit(0);
       break;
     }
-    case "detect":
-      process.exit(await detect(args[0]));
-      break;
     case "doctor":
       process.exit(await doctor());
       break;
-    case "version":
-      process.stdout.write("0.2.1\n");
+    case "mcp":
+    case "dev":
+      await import("@ai-self-test/mcp-server/server");
+      break;
+    case "mcp-config": {
+      const entry = serverEntry({
+        serverJs: serverJsPath(),
+        docker: !!flags.docker,
+        image: typeof flags.image === "string" ? flags.image : undefined,
+      });
+      process.stdout.write(JSON.stringify({ mcpServers: { "ai-self-test": entry } }, null, 2) + "\n");
       process.exit(0);
       break;
+    }
+    case "install-config": {
+      const client = flags._[1] as Client | undefined;
+      if (!client || !CLIENTS.includes(client)) usage();
+      const entry = serverEntry({
+        serverJs: serverJsPath(),
+        docker: !!flags.docker,
+        image: typeof flags.image === "string" ? flags.image : undefined,
+      });
+      const r = await installConfig(client, entry, {
+        name: typeof flags.name === "string" ? flags.name : undefined,
+        file: typeof flags.file === "string" ? flags.file : undefined,
+        dryRun: !!flags["dry-run"],
+      });
+      if (flags["dry-run"]) process.stdout.write(r.content);
+      process.stderr.write(
+        flags["dry-run"]
+          ? `(dry run) would write ${r.file}\n`
+          : r.changed
+            ? `wrote ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}\nRestart ${client} to pick up the server.\n`
+            : `${r.file} already up to date\n`,
+      );
+      process.exit(0);
+      break;
+    }
+    case "version":
+    case "--version":
+      process.stdout.write(`${VERSION}\n`);
+      process.exit(0);
+      break;
+    case "help":
+    case "--help":
+    case "-h":
+      usage(0);
+      break;
     default:
-      return usage();
+      usage();
   }
 }
 
