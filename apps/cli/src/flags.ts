@@ -14,7 +14,7 @@ export function parseFlags(argv: string[]): Flags {
       else if (
         next !== undefined &&
         !next.startsWith("--") &&
-        ["out", "junit", "workspace", "file", "name", "image"].includes(k)
+        ["out", "junit", "workspace", "file", "name", "image", "source"].includes(k)
       ) {
         out[k] = next;
         i++;

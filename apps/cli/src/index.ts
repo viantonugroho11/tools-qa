@@ -8,6 +8,7 @@ import { loadConfig, projectDetect, runContractFile, VERSION } from "@ai-self-te
 import { CLIENTS, installConfig, serverEntry, type Client } from "./install-config.js";
 import { formatSummary, toJUnit, type CliReport } from "./format.js";
 import { parseFlags, type Flags } from "./flags.js";
+import { SKILL_TARGETS, installSkill, type SkillTarget } from "./install-skill.js";
 
 const USAGE = `ai-self-test v${VERSION} — self-test toolkit CLI
 
@@ -21,6 +22,8 @@ Usage:
   ai-self-test mcp-config [--docker]         Print a client config snippet
   ai-self-test install-config <client> [--docker] [--dry-run] [--file <path>] [--name <server-name>]
       Write the server into a client's config (backup first). Clients: ${CLIENTS.join(", ")}
+  ai-self-test install-skill <agent> [--copy] [--source <dir>]
+      Make the self-test skill discoverable (symlink by default). Agents: ${SKILL_TARGETS.join(", ")}
   ai-self-test version                       Print version
 
 Env vars: see docs/mcp-tools.md#config-env-vars
@@ -210,6 +213,22 @@ async function main() {
           : r.changed
             ? `wrote ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}\nRestart ${client} to pick up the server.\n`
             : `${r.file} already up to date\n`,
+      );
+      process.exit(0);
+      break;
+    }
+    case "install-skill": {
+      const target = flags._[1] as SkillTarget | undefined;
+      if (!target || !SKILL_TARGETS.includes(target)) usage();
+      const source =
+        typeof flags.source === "string"
+          ? flags.source
+          : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../skills/self-test");
+      const r = await installSkill(target, source, { copy: !!flags.copy });
+      process.stderr.write(
+        r.changed
+          ? `installed ${r.mode} ${r.path}\nRestart ${target} (or start a new chat) to load the skill.\n`
+          : `${r.path} already installed\n`,
       );
       process.exit(0);
       break;
