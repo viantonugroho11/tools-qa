@@ -108,9 +108,69 @@ report {
 }
 ```
 
+## Recipe 9 — Flaky or not?
+
+```
+test_run { sandbox_id: <sb>, type: "integration", command: "pnpm vitest run src/queue", runs: 10, mode: "detect_flake" }
+# → { status: "failed", flaky: true, flake: { pass_rate: 0.7, representative_failure: { run: 3, message } } }
+# Report it as FLAKY with the pass rate. Do not report PASS. Investigate the representative failure.
+```
+
+## Recipe 10 — Per-test-case results
+
+```
+test_run { sandbox_id: <sb>, type: "unit", command: "pnpm vitest run --reporter=json --outputFile=.sandbox/vitest.json", parser: "vitest", report_file: ".sandbox/vitest.json" }
+test_run { sandbox_id: <sb>, type: "unit", command: "go test -json ./...", parser: "gotest" }
+test_run { sandbox_id: <sb>, type: "unit", command: "pytest --junitxml=.sandbox/junit.xml", parser: "junit", report_file: ".sandbox/junit.xml" }
+test_run { sandbox_id: <sb>, type: "unit", command: "node --test --test-reporter=tap", parser: "tap" }
+# result.cases[] has one entry per test; report() summarises them under `cases`.
+```
+
+## Recipe 11 — Trace a failing request to its log line
+
+```
+service_start { sandbox_id: <sb>, name: "api", kind: "process", command: "pnpm start", healthcheck: "http://localhost:3000/health" }
+http_request  { sandbox_id: <sb>, method: "POST", url: "http://localhost:3000/orders", body: {...} }   # → { status: 500, request_id: "abc…" }
+log_search    { sandbox_id: <sb>, service: "api", request_id: "abc…" }                                  # → the stack trace for THIS request
+report {
+  sandbox_id: <sb>,
+  results: [{ id, name: "POST /orders", type: "api", status: "failed", failures: [{ message: "500", request_id: "abc…" }] }],
+  evidence: [<http_request result>, <log_search result>]
+}
+# → failures[0].related_evidence contains exactly the http + log evidence for that request.
+```
+
+The service must log the `x-request-id` header for this to work. Most frameworks have a middleware for it.
+
+## Recipe 12 — Parallel suites + snapshot
+
+```
+test_run_batch { sandbox_id: <sb>, tests: [
+  { type: "unit", command: "pnpm --filter api test" },
+  { type: "unit", command: "pnpm --filter web test" },
+  { type: "unit", command: "go test ./..." }
+] }
+assert { sandbox_id: <sb>, kind: "snapshot_matches", name: "orders-response", actual: <body> }
+```
+
+## Recipe 13 — Regression check against main
+
+```
+report_diff { sandbox_id: <sb>, base: "latest", head: <this run's report> }
+# regressions: [{ name, from: "passed", to: "failed" }] → your change broke it.
+baseline_save { sandbox_id: <sb>, report: <green report on main> }   # key defaults to git HEAD
+```
+
+## Recipe 14 — Run a whole contract
+
+```
+contract_run { path: "/abs/repo/self-test.yaml" }
+```
+
 ## What not to do
 
 - Do not call `command_run "rm -rf ..."` to "clean up" — the sandbox is torn down by `sandbox_destroy`.
 - Do not call `command_run "curl ..."` when `http_request` is the intended tool — you lose the policy layer.
-- Do not compose your own retry loop; call `test_run` once per intentional run.
+- Do not compose your own retry loop. Call `test_run` once per intentional run, or use `runs` + `mode: "detect_flake"`. The retry budget blocks loops.
+- Do not widen `allowHosts` or set `network: "open"` to get past an egress denial without asking the human.
 - Do not call `sandbox_destroy` before `report` — you lose artifact paths.

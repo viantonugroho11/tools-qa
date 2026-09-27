@@ -29,3 +29,19 @@ ln -s "$(pwd)/skills/self-test" ~/.claude/skills/self-test
 - Read failure evidence before touching code. No blind reruns.
 - E2E is mandatory for real user journeys (login, checkout, dashboard, permissions).
 - Deterministic assertions preferred; LLM judgment only for semantic checks and always labelled.
+
+## Agents running in Docker
+
+The skill is plain Markdown, so copy or mount `skills/self-test` into the agent's skills directory inside the container, for example `/root/.claude/skills/self-test`. For the MCP side, see [docker.md](docker.md).
+
+## Tools the skill relies on (v0.3.0)
+
+The skill points the agent at:
+
+- `test_run { runs, mode: "detect_flake" }` instead of blind reruns (the server also enforces a retry budget);
+- `parser` for per-test-case evidence;
+- `http_request` → `request_id` → `log_search { request_id }` → `report.failures[].related_evidence` for failing requests;
+- `report_diff` against `latest` to catch regressions;
+- `contract_run` when the repository ships a `self-test.yaml`.
+
+Recipes: [`references/tool-cookbook.md`](../skills/self-test/references/tool-cookbook.md) (9–14).

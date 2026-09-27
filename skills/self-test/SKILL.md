@@ -17,10 +17,19 @@ Never confuse:
 ## Available MCP tools
 
 Execution primitives (all in this repo's MCP server):
-`project_detect`, `sandbox_create`, `sandbox_destroy`,
-`command_run`, `program_run`, `program_stop`,
-`test_run`, `service_start`, `service_stop`, `service_logs`,
-`http_request`, `browser_run`, `assert`, `report`.
+
+- **Discover / sandbox:** `project_detect`, `test_discover`, `sandbox_create`, `sandbox_destroy`, `command_run`
+- **Run things:** `program_run`, `program_stop`, `service_start`, `service_stop`, `service_logs`
+- **Tests:** `test_run` (`runs`/`mode` for flakes, `parser` for per-case results), `test_run_batch` (independent suites in parallel), `coverage_report`, `contract_run` (execute a contract YAML end-to-end)
+- **Probes:** `http_request` (returns a `request_id`), `browser_run`, `browser_install`, `db_query`, `kafka_produce`, `kafka_consume`
+- **Assertions:** `assert` (incl. `snapshot_matches`), `file_assert`, `semantic_evaluate` (always `llm_judgment`, never a pass)
+- **Evidence:** `log_search` (by pattern or `request_id`), `timeline_get`, `report`, `baseline_save`, `report_diff`
+
+The server enforces some rules for you. Treat the signals below as information, never as obstacles to route around:
+
+- `blocked` + `retry_budget_exceeded`: you reran the same test too often. Read the failure; do not wait and retry.
+- Egress denials (`curl` gets 403, `egress_denied` in the timeline): the sandbox network is `restricted`. Ask the human before widening `allowHosts`.
+- `path denied` / `filesystem policy denied`: the path is outside the workspace. Fix the path.
 
 The MCP server never reasons about correctness — it only executes and returns evidence. All reasoning happens here.
 
@@ -73,7 +82,14 @@ report(results)
 sandbox_destroy(sandbox_id)
 ```
 
-Collect every result. Do not aggregate manually — feed each `test_run` / assertion result into `report`.
+Collect every result. Do not aggregate manually. Feed each `test_run` / assertion result into `report`, and pass `sandbox_id` so the timeline is included.
+
+Shortcuts:
+
+- **Independent suites:** use `test_run_batch` instead of calling `test_run` sequentially.
+- **Framework with a machine-readable reporter** (JUnit, Vitest/Jest JSON, Playwright JSON, `go test -json`, TAP): set `parser` (and `report_file`) so the report lists every test case, not just the exit code.
+- **Response shape must not drift:** `assert { kind: "snapshot_matches", sandbox_id, name, actual }`. The first run records the baseline.
+- **A contract file already exists** (`self-test.yaml`): `contract_run { path }` executes it and returns the report. Levels it declares but never exercises come back `not_run`.
 
 ## Phase 5 — Failure loop
 
@@ -87,13 +103,28 @@ RUN → FAIL → inspect evidence (stdout/stderr/screenshot/logs)
            → rerun regression suite (broad)
 ```
 
-Do not rerun the same failing test with no change — that's noise. If nondeterminism is suspected, say so explicitly and rerun with seeded state.
+Do not rerun the same failing test with no change; that's noise, and the retry budget will block it anyway.
+
+If you suspect nondeterminism, measure it: `test_run { runs: 10, mode: "detect_flake" }` returns `flake.pass_rate` with one representative failure and one representative pass. Report a flaky test as flaky. A pass rate below 1.0 is not a pass.
+
+For HTTP failures, correlate before guessing:
+
+1. `http_request` returns `request_id`.
+2. `log_search { service, request_id }` returns exactly the server log lines for that request.
+3. Put the `request_id` on the failure (`failures: [{ message, request_id }]`) and `report` attaches the matching evidence as `related_evidence`.
 
 ## Phase 6 — Adversarial
 
 For any non-trivial change, add hostile inputs. See `references/adversarial-testing.md`. At minimum try: empty, null, zero, negative, max, duplicate, malformed. For web flows: expired session, direct URL, double-submit, refresh mid-op.
 
 ## Phase 7 — Report
+
+Before reporting on a branch, compare with the last known-good run when one exists:
+
+- `report_diff { base: "latest" | "<sha>", head: <report> }`
+- A non-empty `regressions` list is a failure of your change, even if every test you added passes.
+- After a verified green run on main, call `baseline_save`.
+
 
 Call `report` with every `TestResult`. Then translate its JSON into the human-readable SELF-TEST REPORT block:
 

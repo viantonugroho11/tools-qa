@@ -7,38 +7,55 @@ AI Agent
 Self-Test Skill      (skills/self-test/SKILL.md)
   │                   decides WHAT to test
   ▼
-Self-Test MCP        (apps/mcp-server)
+Self-Test MCP        (apps/mcp-server)          ◄── also: CLI (apps/cli), GitHub Action (action.yml)
   │                   executes HOW to test
+  │   tool-registry: validate → dispatch → metrics / audit / timeline
   ▼
-Sandbox Runtime      (runtime/*)
+Sandbox Runtime      (runtime/*)  process | docker
   │
-  ├── command executor / process manager / test runner
+  ├── command executor / process manager / test runner (flake, retry budget, batch, parsers)
+  ├── egress proxy (per sandbox, allowlist at connection level)
   ├── service manager (compose / docker / process)
-  ├── HTTP client (undici, with policy)
-  ├── Playwright browser
-  └── artifact + evidence collector
+  ├── HTTP client (undici, policy, x-request-id)
+  ├── Playwright browser (policy-checked, proxied)
+  └── artifacts + timeline + audit log
   │
   ▼
-Test Evidence        (testing/*)
-  │                   normalized TestResult, Evidence, Artifact
+Test Evidence        (testing/*, tools/report.ts)
+  │                   TestResult (+cases), Evidence, Artifact, timeline, related_evidence
   ▼
 AI Agent             (interprets, iterates)
 ```
 
 ## Layers
 
-- **skills/self-test** — Markdown, agent-facing. No code executes here. It teaches the model how to reason about tests, evidence and iteration.
-- **apps/mcp-server** — the MCP server. Registers 14 tools (13 spec tools + `program_stop`). Each tool has a Zod schema, is dispatched from `server.ts`, and delegates to `runtime` / `execution` / `testing`.
-- **runtime/** — sandbox registry. Currently a process runtime (`ChildProcess`, cwd-scoped, policy-enforced). Docker runtime is a pluggable strategy — `sandbox_create` accepts `runtime: "docker"` and the same tool API applies (see `docker/sandbox/Dockerfile`).
-- **execution/** — command executor, process manager (with healthcheck), test runner, artifact manager.
-- **testing/** — deterministic `assert` engine and normalized result types. Pure functions; unit-tested.
-- **security/** — command policy, filesystem policy, network policy, production-URL guard.
-- **config/** — env-driven config (`AI_SELF_TEST_*`).
+- **skills/self-test**: Markdown for the agent. No code executes here. It teaches the model how to reason about tests, evidence and iteration.
+- **apps/mcp-server**: the MCP server.
+  - `src/tool-registry.ts` defines the 28 tools and `callTool`, the single dispatch path. It handles validation, metrics, the audit log and timeline events.
+  - `src/server.ts` is the thin stdio transport. It destroys every sandbox on shutdown.
+  - `src/index.ts` is the library entry point used by the CLI.
+- **runtime/**:
+  - the sandbox registry (spec, timeline, retry history, proxy handle);
+  - `docker-runtime.ts`: a pure `buildRunArgs` (hardening, caches, ports, proxy env, host-path mapping for sibling containers), `docker exec`, and in-container program management via pidfiles.
+- **execution/**:
+  - command executor (policy, confinement, env scrub, proxy env, redaction, audit);
+  - process manager (healthchecks, docker-aware);
+  - test runner (runs/modes, retry budget, parsers, batch);
+  - timeline, audit log, artifacts.
+- **testing/**: deterministic assertion engine, snapshot store + unified diff, framework result parsers (JUnit, Vitest/Jest, Playwright, go test, TAP), result types. Pure functions, unit-tested.
+- **security/**: command, filesystem, network, env policies; production guard; shell quoting; secret redactor; egress proxy.
+- **contract/**: the v1/v2 contract schema and runner, shared by the CLI and the `contract_run` tool.
+- **observability/**: dependency-free Prometheus registry and `/metrics` server.
+- **config/**: env-driven config (`AI_SELF_TEST_*`) and host-path mapping.
 
 ## Why a strategy pattern for runtime
 
-Docker-in-Docker adds latency and setup complexity that hurts the inner loop. Process runtime + strong policy covers 80% of real dev tasks (unit, integration, api, e2e against localhost). Docker runtime is available for hostile-code scenarios and for parity with CI. Callers pick per-sandbox; the tool surface is identical.
+Docker adds latency and setup that hurt the inner loop. Process runtime plus strong policy covers most real dev tasks: unit, integration, api, and e2e against localhost. The docker runtime is there for hostile code and CI parity. Callers pick per sandbox, and the tool surface is identical, including `program_run`, which runs inside the container on the docker runtime.
 
 ## Evidence, not opinion
 
-`assert` is a pure function over data. There is no LLM in the MCP server. The agent may perform LLM judgment separately and record it as `evidence` of kind `llm_judgment` — never rebadged as a pass.
+`assert` is a pure function over data. There is no LLM in the MCP server's pass/fail path. The agent may run LLM judgment separately (`semantic_evaluate`) and record it as evidence of kind `llm_judgment`. `report` never counts it as a pass.
+
+## Running in containers
+
+See [docker.md](docker.md). The server can run inside the agent's container, in its own image (`docker/mcp-server`), or next to a Docker-in-Docker sidecar.
