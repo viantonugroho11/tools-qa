@@ -9,6 +9,7 @@ All notable changes to this project are documented here. Format loosely follows 
 - `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
 - Skill: `playbooks/ticket.md` (detect → resolve AC with Jira → Confluence → user fallback → scope → run → AC matrix → report) and `references/ticket-context.md` (fields, Confluence fallback, AC ids, source citation). `SKILL.md` routes ticket tasks to the playbook (#5).
 - `scope_from_changes` — derive the self-test scope from the git diff plus ticket key/keywords: changed files, feature directories, related tests with reasons, and test commands with parsers (#6). (apps/mcp-server/src/tools/scope-from-changes.ts)
+- `ac_extract` — deterministic acceptance-criteria extraction (GWT, checklist, list, table) from markdown, Confluence storage or ADF, with stable `AC-n` ids and the lines it could not parse (#9). (apps/mcp-server/src/tools/ac-extract.ts)
 
 ## [0.3.0] — 2026-09-28
 

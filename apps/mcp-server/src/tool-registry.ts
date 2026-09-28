@@ -36,6 +36,7 @@ import { baselineSave, reportDiff, BaselineSaveInputSchema, ReportDiffInputSchem
 import { contractRun, ContractRunInputSchema } from "./tools/contract-run.js";
 import { ticketDetect, TicketDetectInputSchema } from "./tools/ticket-detect.js";
 import { scopeFromChanges, ScopeFromChangesInputSchema } from "./tools/scope-from-changes.js";
+import { acExtract, AcExtractInputSchema } from "./tools/ac-extract.js";
 
 export interface ToolDef {
   name: string;
@@ -224,6 +225,12 @@ export function buildTools(cfg: ServerConfig): ToolDef[] {
       "Scope a self-test from the git diff: changed files vs merge-base, feature directories, related tests (co-located, same feature, ticket key or keyword in path) and copy-pasteable test commands with parsers. Runs nothing.",
       ScopeFromChangesInputSchema,
       scopeFromChanges,
+    ),
+    def(
+      "ac_extract",
+      "Extract acceptance criteria (Given/When/Then, checklists, lists or tables under an 'Acceptance Criteria' heading) from issue or PRD text the agent already fetched. Deterministic; returns stable AC-n ids and the lines it could not parse.",
+      AcExtractInputSchema,
+      acExtract,
     ),
   ];
 }
