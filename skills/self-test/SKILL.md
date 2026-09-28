@@ -90,7 +90,7 @@ Collect every result. Do not aggregate manually. Feed each `test_run` / assertio
 Shortcuts:
 
 - **Independent suites:** use `test_run_batch` instead of calling `test_run` sequentially.
-- **Framework with a machine-readable reporter** (JUnit, Vitest/Jest JSON, Playwright JSON, `go test -json`, TAP): set `parser` (and `report_file`) so the report lists every test case, not just the exit code.
+- **Always set `parser`** when the framework has a machine-readable reporter (JUnit, Vitest/Jest JSON, Playwright JSON, `go test -json`, TAP), and `report_file` when it writes to a file. The report then lists every test case, and acceptance criteria can point at single cases. Commands per framework: [`references/framework-adapters.md`](references/framework-adapters.md#per-case-results--always-set-parser).
 - **Response shape must not drift:** `assert { kind: "snapshot_matches", sandbox_id, name, actual }`. The first run records the baseline.
 - **A contract file already exists** (`self-test.yaml`): `contract_run { path }` executes it and returns the report. Levels it declares but never exercises come back `not_run`.
 
@@ -127,6 +127,7 @@ Before reporting on a branch, compare with the last known-good run when one exis
 - `report_diff { base: "latest" | "<sha>", head: <report> }`
 - A non-empty `regressions` list is a failure of your change, even if every test you added passes.
 - After a verified green run on main, call `baseline_save`.
+- For a ticket, `baseline_save` keys the run as `<ticket>@<branch>` and keeps `<ticket>@latest`. Compare with `report_diff { base: "<ticket>@latest" }`; `ac.regressions` lists criteria that stopped passing.
 
 
 Call `report` with every `TestResult`. Then translate its JSON into the human-readable SELF-TEST REPORT block:
@@ -157,7 +158,7 @@ If any level was skipped, mark it `NOT_RUN` with a reason, and set the final sta
 
 Deep dives, loaded on demand:
 
-- **Tickets** — [`references/ticket-context.md`](references/ticket-context.md)
+- **Tickets** — [`references/ticket-context.md`](references/ticket-context.md), [`references/ticket-writeback.md`](references/ticket-writeback.md)
 - **Strategy** — [`references/test-strategy.md`](references/test-strategy.md), [`references/level-selection.md`](references/level-selection.md), [`references/test-contract.md`](references/test-contract.md)
 - **Execution** — [`references/tool-cookbook.md`](references/tool-cookbook.md), [`references/framework-adapters.md`](references/framework-adapters.md), [`references/environment.md`](references/environment.md)
 - **Kinds of testing** — [`references/e2e-testing.md`](references/e2e-testing.md), [`references/security-testing.md`](references/security-testing.md), [`references/performance-testing.md`](references/performance-testing.md), [`references/db-testing.md`](references/db-testing.md), [`references/adversarial-testing.md`](references/adversarial-testing.md), [`references/regression-testing.md`](references/regression-testing.md), [`references/regression-scope.md`](references/regression-scope.md)
@@ -188,6 +189,7 @@ Deep dives, loaded on demand:
 - [`templates/self-test-ui-flow.yaml`](templates/self-test-ui-flow.yaml) — browser journey
 - [`templates/self-test-migration.yaml`](templates/self-test-migration.yaml) — DB migration
 - [`templates/self-test-bugfix.yaml`](templates/self-test-bugfix.yaml) — bugfix (reproduce-first)
+- [`templates/self-test-ticket.yaml`](templates/self-test-ticket.yaml) — ticket with acceptance criteria (contract v3)
 - [`templates/report.md`](templates/report.md) — final message shape
 - [`templates/failure-analysis.md`](templates/failure-analysis.md) — triage note
 

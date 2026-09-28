@@ -1,0 +1,34 @@
+# Self-test contract, version 3: ticket-first.
+# Every step says which acceptance criteria it verifies (`covers`); the report
+# returns an AC matrix and caps the status at partially_verified while any AC
+# is not covered, manual, or not run.
+#   ai-self-test run self-test.yaml
+version: 3
+name: ORD-12 amount validation
+workspace: .
+
+ticket:
+  key: ORD-12
+  summary: Reject orders with a non-positive amount
+  epic: ORD-1
+sources:
+  - kind: user
+    ref: chat
+    note: example AC; in a real run cite jira:<KEY> or confluence:<pageId>@<version>
+
+ac:
+  - id: AC-1
+    criterion: Given an amount <= 0, when the order is validated, then it is rejected
+  - id: AC-2
+    criterion: The rejection message is understandable to the customer
+    manual: { reason: copy needs product sign-off }
+
+steps:
+  - kind: test
+    id: unit
+    name: node unit tests (per-case via TAP)
+    type: unit
+    command: node --test --test-reporter=tap "tests/*.test.js"
+    parser: tap
+    covers:
+      - { ac: AC-1, case: amount validation logic }

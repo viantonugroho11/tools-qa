@@ -14,6 +14,8 @@ Every call goes through `callTool`, which does three things:
 | --- | --- |
 | `project_detect` | Detect languages, test frameworks, infra, and scripts in a workspace. |
 | `ticket_detect` | Find the ticket key for the change. Sources in priority order: `hints` (Jira URL / chat text) > git branch > last commit > open PR (`gh`) > commits in `base_ref..HEAD`. Returns `key`, `confidence` (`high`/`medium`/`low`/`none`), `candidates`, and a `question` to ask the user when ambiguous. `project_keys` (or `AI_SELF_TEST_TICKET_PROJECTS`) restricts projects. |
+| `scope_from_changes` | Scope a self-test from the git diff (merge-base with `base_ref`, default `origin/main` then `main`, plus uncommitted and untracked files). Returns `changed_files`, `features`, `suggested_tests` with `reasons` (`changed`, `co-located`, `same feature`, `ticket key in path`, `keyword in path`), `suggested_commands` with `parser`, and `ui_touched`. Runs nothing. |
+| `ac_extract` | Extract acceptance criteria from text the agent already fetched (`format`: `markdown`, Confluence `storage`, or `adf`). Under an "Acceptance Criteria" heading it reads Given/When/Then blocks, checklists, bullet/numbered lists and tables. Without that heading it reads only GWT and checklists. Returns `items[]` (`AC-n`, `kind`, `criterion`, `raw`) with stable ids, plus the `unparsed_sections` it could not classify. No network. |
 | `test_discover` | Enumerate test files for the detected (or given) framework, plus a filter example. |
 | `sandbox_create` | Create a sandbox. Inputs: `runtime`, `network`, `allowHosts` (wildcards and presets), `ports` (docker), `cache`, `egressProxy`, `timeoutSeconds`. Returns `sandbox_id`, `egress_proxy`, `artifacts_dir`. |
 | `sandbox_destroy` | Stop services, programs, container and proxy. Returns `egress_denials`. |
@@ -34,8 +36,8 @@ Every call goes through `callTool`, which does three things:
 | `semantic_evaluate` | Optional LLM judgment, always `llm_judgment`, never counted as a pass. |
 | `timeline_get` | Ordered, monotonic sandbox events (`sandbox_created`, `process_started`, `healthcheck_passed`, `http_request`/`http_response`, `browser_step`, `test_*`, `egress_denied`, …). Filter with `kinds`, `since_seq`. |
 | `report` | Aggregate results. See [report output](#report-output) below. |
-| `baseline_save` | Persist a report to `.sandbox/history/<key>.json` (`key` defaults to git HEAD) and to `latest.json`. |
-| `report_diff` | Compare two reports (objects, or baseline keys like `latest`). Returns `regressions`, `fixed`, `changed`, `added`, `removed`, `has_regressions`. |
+| `baseline_save` | Persist a report to `.sandbox/history/<key>.json` and to `latest.json`. `key` defaults to `<ticket>@<branch>` when the report has a `ticket` (and also writes `<ticket>@latest`), else to git HEAD. |
+| `report_diff` | Compare two reports (objects, or baseline keys like `latest`). Returns `regressions`, `fixed`, `changed`, `added`, `removed`, `has_regressions`. When either report has an `ac_matrix`, also `ac` (`regressions`, `fixed`, `changed`, `added`, `removed`, `criterion_changed`, `ticket_changed`), and an AC that stopped passing counts toward `has_regressions`. |
 | `contract_run` | Execute a v1/v2 contract YAML end to end and return the final report. |
 
 ### test_run options
@@ -62,6 +64,7 @@ Every call goes through `callTool`, which does three things:
   - `n_a`: declared with `not_applicable.reason`.
   - `not_covered`: no refs and nothing declared.
   - `unresolved_ref`: a ref that matches no result or case (catches typos).
+  - An AC may carry `llm_judgment` (`semantic_evaluate` verdict). On its own it yields `manual`, never `passed`; a `fail`/`unclear` verdict on top of passing checks yields `unknown`.
 
   If any AC is not `passed` or `n_a`, the final `status` is at most `partially_verified`.
 
@@ -82,6 +85,16 @@ The snapshot kinds work like this:
 ## Contract format (v2)
 
 See `examples/contracts/orders-api-v2.yaml` and `apps/mcp-server/src/contract/schema.ts`.
+
+## Contract format (v3, ticket-first)
+
+See `examples/contracts/ticket-v3.yaml`. v3 adds:
+
+- `ticket` (`key`, `summary`, `epic`, `related`) and `sources[]` (where the AC came from).
+- `ac[]`: `id` (`AC-n`), `criterion`, optional `manual` / `not_applicable` with a `reason`.
+- `covers` on any step: AC ids it verifies, or `{ ac, case }` for one parsed test case.
+
+The loader rejects a `covers` entry naming an undeclared AC, duplicate AC ids, and v3 fields under `version: 1|2`. A covering step that was skipped (`stop_on_failure`) counts as `not_run`. One that ran but asserted nothing (a `command` without `expect_exit`) counts as `unknown`. `contract_run` passes the result to `report` as `ticket` + `ac`, so the output has `ac_matrix`.
 
 Step kinds:
 

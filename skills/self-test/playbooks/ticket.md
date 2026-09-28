@@ -84,6 +84,8 @@ Render with [`../templates/report.md`](../templates/report.md), including the Ti
 
 Posting a comment or setting a QA field on the ticket is an outward action. Show the exact comment/field change first and wait for a yes. Never transition the issue.
 
+Follow [`../references/ticket-writeback.md`](../references/ticket-writeback.md) for the rules and the comment template.
+
 ## Non-goals
 
 - UAT against live SSO, staging with real accounts, or any shared environment, unless the user asks for it.

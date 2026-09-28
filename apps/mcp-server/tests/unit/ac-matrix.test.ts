@@ -81,6 +81,36 @@ describe("report AC matrix", () => {
     expect(r).not.toHaveProperty("ac_matrix");
   });
 
+  it("notes AC that rely on a whole suite without per-case results", () => {
+    const r = report({ results, ac: [{ id: "AC-1", criterion: "a", covered_by: ["unit", "e2e::creates segment"] }] });
+    expect(r.notes).toContain("whole suites without per-case results (unit)");
+    const clean = report({ results, ac: [{ id: "AC-1", criterion: "a", covered_by: ["e2e::creates segment"] }] });
+    expect(clean.notes).toBeUndefined();
+  });
+
+  it("an llm_judgment never makes an AC pass on its own, and a negative one blocks a pass", () => {
+    const r = report({
+      results: [results[0]!],
+      ac: [
+        { id: "AC-1", criterion: "message is clear", llm_judgment: { verdict: "pass" } },
+        {
+          id: "AC-2",
+          criterion: "toast wording",
+          covered_by: ["unit"],
+          llm_judgment: { verdict: "fail", explanation: "jargon" },
+        },
+        { id: "AC-3", criterion: "copy", covered_by: ["unit"], llm_judgment: { verdict: "pass" } },
+        { id: "AC-4", criterion: "copy", covered_by: ["unit"], llm_judgment: { verdict: "not_run" } },
+      ],
+    });
+    const rows = Object.fromEntries(r.ac_matrix!.map((a) => [a.id, a]));
+    expect(rows["AC-1"]).toMatchObject({ status: "manual", llm_judgment: { verdict: "pass" } });
+    expect(rows["AC-2"]).toMatchObject({ status: "unknown", reason: "checks passed but llm_judgment is fail: jargon" });
+    expect(rows["AC-3"]!.status).toBe("passed");
+    expect(rows["AC-4"]!.status).toBe("passed");
+    expect(r.status).toBe("partially_verified");
+  });
+
   it("rejects malformed AC ids", () => {
     expect(() => report({ results: [], ac: [{ id: "1", criterion: "a" }] })).toThrow();
   });
