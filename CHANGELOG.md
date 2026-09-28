@@ -16,6 +16,7 @@ All notable changes to this project are documented here. Format loosely follows 
 - Contract v3: `ticket`, `sources`, `ac[]` and per-step `covers` (AC id or `{ ac, case }`). Undeclared AC in `covers` are rejected at load time; `contract_run` returns the AC matrix. Example `examples/contracts/ticket-v3.yaml`, template `skills/self-test/templates/self-test-ticket.yaml` (#8).
 - Per-case results by default: the skill always passes `parser` (reporter commands per framework in `references/framework-adapters.md`), and `report` adds a note when an AC is covered only by a whole suite with no per-case results (#10).
 - Per-ticket baselines: `baseline_save` defaults the key to `<ticket>@<branch>` and keeps `<ticket>@latest`; `report_diff` compares AC matrices (`ac.regressions`, `fixed`, `criterion_changed`, …) and counts AC regressions in `has_regressions` (#13).
+- AC may carry an `llm_judgment` from `semantic_evaluate` for narrative criteria. It never makes an AC pass by itself (`manual`), and a `fail`/`unclear` verdict on top of passing checks makes the AC `unknown` (#14).
 - `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
 
 ## [0.3.0] — 2026-09-28

@@ -24,6 +24,13 @@ export const AcItemSchema = z.object({
     .describe("result ids, or '<result id>::<case name>' for one parsed test case"),
   manual: z.object({ reason: z.string().min(1) }).optional(),
   not_applicable: z.object({ reason: z.string().min(1) }).optional(),
+  llm_judgment: z
+    .object({
+      verdict: z.enum(["pass", "fail", "unclear", "not_run"]),
+      explanation: z.string().optional(),
+    })
+    .optional()
+    .describe("semantic_evaluate result for narrative AC (wording, clarity). Informational: it never makes an AC pass"),
 });
 
 export type Ticket = z.infer<typeof TicketSchema>;
@@ -39,6 +46,7 @@ export interface AcRow {
   status: AcStatus;
   reason?: string;
   refs: Array<{ ref: string; status: string }>;
+  llm_judgment?: { verdict: string; explanation?: string };
 }
 
 type RefStatus = "passed" | "failed" | "not_run" | "blocked" | "unknown" | "missing";
@@ -67,9 +75,24 @@ export function buildAcMatrix(ac: AcItem[], results: ResultLike[]): AcRow[] {
   const byId = new Map(results.map((r) => [r.id, r]));
   return ac.map((item) => {
     const refs = item.covered_by.map((ref) => ({ ref, status: resolveRef(ref, byId) }));
-    const base = { id: item.id, criterion: item.criterion, covered_by: item.covered_by, refs };
+    const judged = item.llm_judgment && item.llm_judgment.verdict !== "not_run" ? item.llm_judgment : undefined;
+    const base = {
+      id: item.id,
+      criterion: item.criterion,
+      covered_by: item.covered_by,
+      refs,
+      ...(item.llm_judgment ? { llm_judgment: item.llm_judgment } : {}),
+    };
     if (item.not_applicable) return { ...base, status: "n_a", reason: item.not_applicable.reason };
     if (refs.length === 0) {
+      // An LLM judgment alone is never evidence enough.
+      if (judged && !item.manual) {
+        return {
+          ...base,
+          status: "manual",
+          reason: `only an llm_judgment (${judged.verdict}); needs a deterministic check or human sign-off`,
+        };
+      }
       return item.manual
         ? { ...base, status: "manual", reason: item.manual.reason }
         : { ...base, status: "not_covered" };
@@ -81,6 +104,11 @@ export function buildAcMatrix(ac: AcItem[], results: ResultLike[]): AcRow[] {
     }
     // Automated evidence is partial when the AC also declares a manual part.
     if (worst === "passed" && item.manual) return { ...base, status: "manual", reason: item.manual.reason };
+    // Checks passed but the semantic judgment disagrees: don't call it passed.
+    if (worst === "passed" && judged && judged.verdict !== "pass") {
+      const why = judged.explanation ? `: ${judged.explanation}` : "";
+      return { ...base, status: "unknown", reason: `checks passed but llm_judgment is ${judged.verdict}${why}` };
+    }
     return { ...base, status: worst };
   });
 }
