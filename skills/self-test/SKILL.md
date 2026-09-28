@@ -90,7 +90,7 @@ Collect every result. Do not aggregate manually. Feed each `test_run` / assertio
 Shortcuts:
 
 - **Independent suites:** use `test_run_batch` instead of calling `test_run` sequentially.
-- **Framework with a machine-readable reporter** (JUnit, Vitest/Jest JSON, Playwright JSON, `go test -json`, TAP): set `parser` (and `report_file`) so the report lists every test case, not just the exit code.
+- **Always set `parser`** when the framework has a machine-readable reporter (JUnit, Vitest/Jest JSON, Playwright JSON, `go test -json`, TAP), and `report_file` when it writes to a file. The report then lists every test case, and acceptance criteria can point at single cases. Commands per framework: [`references/framework-adapters.md`](references/framework-adapters.md#per-case-results--always-set-parser).
 - **Response shape must not drift:** `assert { kind: "snapshot_matches", sandbox_id, name, actual }`. The first run records the baseline.
 - **A contract file already exists** (`self-test.yaml`): `contract_run { path }` executes it and returns the report. Levels it declares but never exercises come back `not_run`.
 
