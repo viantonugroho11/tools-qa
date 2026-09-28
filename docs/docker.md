@@ -9,6 +9,13 @@ Short answer: **yes**. The MCP server and the skill both work when the AI agent 
 | Container (devcontainer, CI job, agent sandbox) | Same container (stdio child) | ✅ | ⚠️ mount `docker.sock` + same-path workspace or `AI_SELF_TEST_HOST_PATH_MAP` | ✅ `npx playwright install --with-deps chromium` |
 | Container | Container (Docker-in-Docker sidecar) | ✅ | ✅ `DOCKER_HOST=tcp://dind:2375` | ✅ |
 
+Two ways to drive a browser, and where each one runs:
+
+- **`browser_run`** runs Playwright inside the MCP server process, so the browser lives wherever the server lives: on the host for a host server, inside the image for the `ai-self-test-mcp` container. Its URLs are checked against the sandbox allowlist, and sub-resources go through the egress proxy.
+- **The project's own Playwright suite** (`test_run` with `parser: "playwright"`) runs as a sandbox command. On `runtime: process` that is the host (or the agent's container), which needs `npx playwright install --with-deps chromium` there. On `runtime: docker` it runs inside the sandbox container, which must have the browsers. Its traffic only goes through the egress proxy if the test honours `HTTP(S)_PROXY`.
+
+In both cases the app under test must be reachable from where the browser runs. Start it with `program_run` in the same sandbox, or list its host in `allowHosts`. See the skill's `references/e2e-testing.md` for how to choose.
+
 For most agent-in-a-container setups, use `runtime: process`. The container already isolates the agent, and the process runtime still enforces the command policy, filesystem confinement, env scrubbing, the egress proxy and timeouts.
 
 ---
