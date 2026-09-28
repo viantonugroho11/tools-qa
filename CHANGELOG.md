@@ -6,19 +6,18 @@ All notable changes to this project are documented here. Format loosely follows 
 
 ### Added
 - `ticket_detect` — detect the ticket key from hints, branch, commits and the open PR, with confidence and a clarifying question when ambiguous (#4). (apps/mcp-server/src/tools/ticket-detect.ts)
-- `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
-- Skill: `references/ticket-writeback.md` — opt-in Jira comment / QA-field write-back: confirm every write, never transition, comment template built from `ac_matrix` (#12).
 - Skill: `playbooks/ticket.md` (detect → resolve AC with Jira → Confluence → user fallback → scope → run → AC matrix → report) and `references/ticket-context.md` (fields, Confluence fallback, AC ids, source citation). `SKILL.md` routes ticket tasks to the playbook (#5).
 - `scope_from_changes` — derive the self-test scope from the git diff plus ticket key/keywords: changed files, feature directories, related tests with reasons, and test commands with parsers (#6). (apps/mcp-server/src/tools/scope-from-changes.ts)
+- `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
+- Contract v3: `ticket`, `sources`, `ac[]` and per-step `covers` (AC id or `{ ac, case }`). Undeclared AC in `covers` are rejected at load time; `contract_run` returns the AC matrix. Example `examples/contracts/ticket-v3.yaml`, template `skills/self-test/templates/self-test-ticket.yaml` (#8).
 - `ac_extract` — deterministic acceptance-criteria extraction (GWT, checklist, list, table) from markdown, Confluence storage or ADF, with stable `AC-n` ids and the lines it could not parse (#9). (apps/mcp-server/src/tools/ac-extract.ts)
+- Per-case results by default: the skill always passes `parser` (reporter commands per framework in `references/framework-adapters.md`), and `report` adds a note when an AC is covered only by a whole suite with no per-case results (#10).
+- Skill: `references/ticket-writeback.md` — opt-in Jira comment / QA-field write-back: confirm every write, never transition, comment template built from `ac_matrix` (#12).
+- Per-ticket baselines: `baseline_save` defaults the key to `<ticket>@<branch>` and keeps `<ticket>@latest`; `report_diff` compares AC matrices (`ac.regressions`, `fixed`, `criterion_changed`, …) and counts AC regressions in `has_regressions` (#13).
+- AC may carry an `llm_judgment` from `semantic_evaluate` for narrative criteria. It never makes an AC pass by itself (`manual`), and a `fail`/`unclear` verdict on top of passing checks makes the AC `unknown` (#14).
 
 ### Documentation
 - How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).
-- Contract v3: `ticket`, `sources`, `ac[]` and per-step `covers` (AC id or `{ ac, case }`). Undeclared AC in `covers` are rejected at load time; `contract_run` returns the AC matrix. Example `examples/contracts/ticket-v3.yaml`, template `skills/self-test/templates/self-test-ticket.yaml` (#8).
-- Per-case results by default: the skill always passes `parser` (reporter commands per framework in `references/framework-adapters.md`), and `report` adds a note when an AC is covered only by a whole suite with no per-case results (#10).
-- Per-ticket baselines: `baseline_save` defaults the key to `<ticket>@<branch>` and keeps `<ticket>@latest`; `report_diff` compares AC matrices (`ac.regressions`, `fixed`, `criterion_changed`, …) and counts AC regressions in `has_regressions` (#13).
-- AC may carry an `llm_judgment` from `semantic_evaluate` for narrative criteria. It never makes an AC pass by itself (`manual`), and a `fail`/`unclear` verdict on top of passing checks makes the AC `unknown` (#14).
-- `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
 
 ## [0.3.0] — 2026-09-28
 
