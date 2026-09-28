@@ -49,7 +49,9 @@ export async function startProcess(sb: Sandbox, opts: StartOptions): Promise<Man
     // `docker exec` client alone would leave it running).
     const name = ensureContainer(sb);
     const env = { ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id };
-    const wrapped = `echo $$ > /tmp/${id}.pid; exec /bin/sh -c ${shq(opts.command)}`;
+    // setsid gives the program its own process group (pgid = the pid we record), so
+    // stopProcess can signal the whole tree; killing only `sh` would orphan children.
+    const wrapped = `exec setsid -w /bin/sh -c 'echo $$ > /tmp/${id}.pid; exec /bin/sh -c "$1"' _ ${shq(opts.command)}`;
     child = spawn(
       "docker",
       [
@@ -131,7 +133,13 @@ function signalInContainer(sb: Sandbox, id: string, signal: "TERM" | "KILL"): Pr
   return new Promise((resolve) => {
     const c = spawn(
       "docker",
-      ["exec", containerName(sb), "/bin/sh", "-c", `kill -${signal} "$(cat /tmp/${id}.pid)" 2>/dev/null || true`],
+      [
+        "exec",
+        containerName(sb),
+        "/bin/sh",
+        "-c",
+        `pg="$(cat /tmp/${id}.pid 2>/dev/null)" && { kill -s ${signal} -- "-$pg" 2>/dev/null || kill -s ${signal} "$pg" 2>/dev/null; }; true`,
+      ],
       { stdio: "ignore" },
     );
     c.on("close", () => resolve());
