@@ -127,6 +127,7 @@ Before reporting on a branch, compare with the last known-good run when one exis
 - `report_diff { base: "latest" | "<sha>", head: <report> }`
 - A non-empty `regressions` list is a failure of your change, even if every test you added passes.
 - After a verified green run on main, call `baseline_save`.
+- For a ticket, `baseline_save` keys the run as `<ticket>@<branch>` and keeps `<ticket>@latest`. Compare with `report_diff { base: "<ticket>@latest" }`; `ac.regressions` lists criteria that stopped passing.
 
 
 Call `report` with every `TestResult`. Then translate its JSON into the human-readable SELF-TEST REPORT block:
