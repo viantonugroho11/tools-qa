@@ -11,6 +11,9 @@ All notable changes to this project are documented here. Format loosely follows 
 - `scope_from_changes` — derive the self-test scope from the git diff plus ticket key/keywords: changed files, feature directories, related tests with reasons, and test commands with parsers (#6). (apps/mcp-server/src/tools/scope-from-changes.ts)
 - `ac_extract` — deterministic acceptance-criteria extraction (GWT, checklist, list, table) from markdown, Confluence storage or ADF, with stable `AC-n` ids and the lines it could not parse (#9). (apps/mcp-server/src/tools/ac-extract.ts)
 
+### Documentation
+- How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).
+
 ## [0.3.0] — 2026-09-28
 
 Completes every item in `docs/roadmap.md`, fixes several security gaps found in review, and makes the toolkit usable when the agent and/or the MCP server run inside Docker.
