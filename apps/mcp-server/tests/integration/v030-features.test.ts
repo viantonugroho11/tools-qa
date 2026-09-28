@@ -150,7 +150,7 @@ describe("per-case parser on the node sample", () => {
     const r = await testRun({
       sandbox_id: sb.sandbox_id,
       type: "unit",
-      command: 'node --test --test-reporter=tap "tests/*.test.js"',
+      command: "node --test --test-reporter=tap tests/*.test.js",
       parser: "tap",
     });
     expect(r.status).toBe("passed");
@@ -163,7 +163,7 @@ describe("per-case parser on the node sample", () => {
     const r = await testRun({
       sandbox_id: sb.sandbox_id,
       type: "unit",
-      command: 'node --test --test-reporter=junit --test-reporter-destination=.sandbox/junit.xml "tests/*.test.js"',
+      command: "node --test --test-reporter=junit --test-reporter-destination=.sandbox/junit.xml tests/*.test.js",
       parser: "junit",
       report_file: ".sandbox/junit.xml",
     });

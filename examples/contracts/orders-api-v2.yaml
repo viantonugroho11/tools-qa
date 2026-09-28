@@ -21,7 +21,7 @@ steps:
   - kind: test
     name: node unit tests (per-case via TAP)
     type: unit
-    command: node --test --test-reporter=tap "tests/*.test.js"
+    command: node --test --test-reporter=tap tests/*.test.js
     parser: tap
 
   - kind: program_start

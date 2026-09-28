@@ -86,7 +86,7 @@ test_levels: [unit, api]          # a declared level with no step is reported no
 steps:
   - kind: test
     type: unit
-    command: node --test --test-reporter=tap "tests/*.test.js"
+    command: node --test --test-reporter=tap tests/*.test.js
     parser: tap                   # one result per test case
   - kind: program_start
     id: api
