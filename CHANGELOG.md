@@ -10,6 +10,9 @@ All notable changes to this project are documented here. Format loosely follows 
 ### Fixed
 - `install-config` wrote the backup of a client config (often holding API tokens) with `0644`. The original file mode (e.g. `0600`) is now kept on both the backup and the rewritten file, and new files are created `0600`.
 - `install-config` wrote a bare `"node"` command. GUI clients such as Cursor and Claude Desktop do not load the shell PATH, so nvm/asdf/volta installs were not found. It now writes the absolute Node path.
+- `ticket_detect` — detect the ticket key from hints, branch, commits and the open PR, with confidence and a clarifying question when ambiguous (#4). (apps/mcp-server/src/tools/ticket-detect.ts)
+- `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
+- Skill: `playbooks/ticket.md` (detect → resolve AC with Jira → Confluence → user fallback → scope → run → AC matrix → report) and `references/ticket-context.md` (fields, Confluence fallback, AC ids, source citation). `SKILL.md` routes ticket tasks to the playbook (#5).
 
 ## [0.3.0] — 2026-09-28
 

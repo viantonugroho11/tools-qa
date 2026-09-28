@@ -6,6 +6,8 @@ Use this shape for the message you send the user. Substitute the bracketed slots
 
 **Status:** <PASS | PARTIALLY_VERIFIED | FAIL> — <one-sentence why>.
 
+**Ticket:** <KEY-123> — <summary>. AC source: <jira:KEY-123 | confluence:<pageId>@<version> | user>. (Delete when there is no ticket.)
+
 ```
 SELF-TEST REPORT
 
@@ -22,6 +24,16 @@ Coverage      <percent> (baseline <percent-or-"none">)
 
 Final status  <PASS | PARTIALLY_VERIFIED | FAIL>
 ```
+
+### Acceptance criteria
+
+Copy from `report.ac_matrix`. Every AC gets a row, including the ones nothing covers.
+
+| AC | Criterion | Covered by | Status |
+| --- | --- | --- | --- |
+| AC-1 | <criterion> | `<result id>` / `<result id>::<case name>` | passed |
+| AC-2 | <criterion> | — | manual — <reason> |
+| AC-3 | <criterion> | — | **not_covered** |
 
 ### Failures
 

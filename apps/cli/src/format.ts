@@ -13,12 +13,15 @@ export interface CliReport {
   summary: Record<string, number>;
   checks: CliCheck[];
   failures: Array<{ id: string; name: string; failures: Array<{ message: string }> }>;
+  ticket?: { key: string; summary?: string };
+  ac_matrix?: Array<{ id: string; criterion: string; covered_by: string[]; status: string; reason?: string }>;
 }
 
 const ICON: Record<string, string> = { passed: "✔", failed: "✘", not_run: "○", blocked: "■", unknown: "?" };
 
 export function formatSummary(r: CliReport): string {
   const lines = ["", `ai-self-test: ${r.contract ?? "contract"} → ${r.status.toUpperCase()}`];
+  if (r.ticket) lines.push(`  ticket ${r.ticket.key}${r.ticket.summary ? ` — ${r.ticket.summary}` : ""}`);
   for (const c of r.checks) {
     const dur = c.durationMs !== undefined ? ` (${c.durationMs}ms)` : "";
     lines.push(`  ${ICON[c.status] ?? "?"} [${c.type}] ${c.name}${dur}${c.flaky ? " — FLAKY" : ""}`);
@@ -32,6 +35,14 @@ export function formatSummary(r: CliReport): string {
           .slice(0, 12)
           .map((l) => `      ${l}`),
       );
+  }
+  if (r.ac_matrix?.length) {
+    lines.push("", "  Acceptance criteria");
+    for (const a of r.ac_matrix) {
+      const by = a.covered_by.length ? a.covered_by.join(", ") : "—";
+      const why = a.reason ? ` (${a.reason})` : "";
+      lines.push(`  ${ICON[a.status] ?? "·"} ${a.id} ${a.status}${why} — ${by}`);
+    }
   }
   const s = r.summary;
   lines.push(
