@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, projectDetect, runContractFile, VERSION } from "@ai-self-test/mcp-server";
 import { CLIENTS, installConfig, serverEntry, type Client } from "./install-config.js";
 import { formatSummary, toJUnit, type CliReport } from "./format.js";
-import { parseFlags, type Flags } from "./flags.js";
+import { parseFlags, parseVars, type Flags } from "./flags.js";
 import { SKILL_TARGETS, installSkill, type SkillTarget } from "./install-skill.js";
 
 const USAGE = `ai-self-test v${VERSION} — self-test toolkit CLI
 
 Usage:
-  ai-self-test run <contract.yaml> [--out report.json] [--junit junit.xml] [--workspace <dir>] [--quiet]
+  ai-self-test run <contract.yaml> [--out report.json] [--junit junit.xml] [--workspace <dir>] [--var k=v]... [--quiet]
       Execute a self-test contract (v1 or v2). JSON report on stdout, human summary on stderr.
       Exit 0 = passed | partially_verified (unless --strict), 1 = failed, 2 = usage/contract error.
   ai-self-test detect [<workspace>]          Run project_detect and print the JSON
@@ -51,6 +51,7 @@ async function run(flags: Flags): Promise<number> {
   try {
     rep = (await runContractFile(file, cfg, {
       workspace: typeof flags.workspace === "string" ? path.resolve(flags.workspace) : undefined,
+      vars: parseVars(flags.var as string[] | undefined),
       onStep: flags.quiet
         ? undefined
         : (i, step, outcome) =>
