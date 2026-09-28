@@ -21,6 +21,21 @@ Use `assert` for anything with a well-defined comparison: equals, contains, rege
 
 Reserve LLM judgment for semantic questions where no deterministic check exists — generated prose quality, docs clarity, semantic equivalence between two phrasings. When you use LLM judgment, tag the result as `llm_judgment` in the evidence array and NEVER report it as an equivalent of a deterministic pass.
 
+### Narrative acceptance criteria
+
+Some AC are about wording or clarity ("the error message tells the user what to do"). For those only:
+
+1. Capture the actual text with a real check first (`browser_run` screenshot + `assert_visible`, `http_request` body, a unit test's snapshot). That check goes in `covered_by`.
+2. Run `semantic_evaluate { criterion, actual }` on the captured text, and put the verdict on the AC as `llm_judgment: { verdict, explanation }`.
+
+`report` treats it as a second opinion, never as evidence:
+
+- No `covered_by` and only a judgment → `manual` (needs a check or human sign-off), even when the verdict is `pass`.
+- Checks passed but the verdict is `fail` / `unclear` → `unknown`, with the explanation.
+- Checks passed and the verdict is `pass` (or `not_run`) → `passed`.
+
+Don't use it for AC that can be asserted: counts, visibility, status codes, field values, ordering.
+
 ## Truncation
 
 If a log or body is truncated, mark it explicitly. Ambiguity from truncation is `UNKNOWN`, not `PASS`.

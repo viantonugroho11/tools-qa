@@ -64,6 +64,7 @@ Every call goes through `callTool`, which does three things:
   - `n_a`: declared with `not_applicable.reason`.
   - `not_covered`: no refs and nothing declared.
   - `unresolved_ref`: a ref that matches no result or case (catches typos).
+  - An AC may carry `llm_judgment` (`semantic_evaluate` verdict). On its own it yields `manual`, never `passed`; a `fail`/`unclear` verdict on top of passing checks yields `unknown`.
 
   If any AC is not `passed` or `n_a`, the final `status` is at most `partially_verified`.
 
