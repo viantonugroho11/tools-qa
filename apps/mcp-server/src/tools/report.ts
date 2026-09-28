@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Artifact } from "../testing/test-result.js";
 import { findSandbox } from "../runtime/sandbox.js";
+import { AcItemSchema, TicketSchema, acFullyVerified, buildAcMatrix, summarizeAc } from "../testing/ac-matrix.js";
 
 const StatusSchema = z.enum(["passed", "failed", "not_run", "blocked", "unknown"]);
 const TypeSchema = z.enum(["unit", "integration", "api", "e2e", "custom"]);
@@ -46,6 +47,13 @@ export const ReportInputSchema = z.object({
   notes: z.string().optional(),
   sandbox_id: z.string().optional().describe("include this sandbox's timeline inline"),
   coverage: z.unknown().optional().describe("coverage_report output to attach"),
+  ticket: TicketSchema.optional().describe("the ticket this self-test verifies"),
+  ac: z
+    .array(AcItemSchema)
+    .optional()
+    .describe(
+      "acceptance criteria; each maps to results via covered_by. Uncovered AC cap the status at partially_verified",
+    ),
 });
 
 export type ReportInput = z.input<typeof ReportInputSchema>;
@@ -89,10 +97,18 @@ export function report(raw: ReportInput) {
         }
       : undefined;
 
+  const acMatrix = input.ac ? buildAcMatrix(input.ac, results) : undefined;
+  const acIncomplete = acMatrix !== undefined && !acFullyVerified(acMatrix);
+
   const status: FinalStatus =
     summary.failed > 0
       ? "failed"
-      : total === 0 || summary.not_run > 0 || summary.blocked > 0 || summary.unknown > 0 || flakyCount > 0
+      : total === 0 ||
+          summary.not_run > 0 ||
+          summary.blocked > 0 ||
+          summary.unknown > 0 ||
+          flakyCount > 0 ||
+          acIncomplete
         ? "partially_verified"
         : "passed";
 
@@ -138,5 +154,7 @@ export function report(raw: ReportInput) {
     evidence,
     timeline: sb ? sb.timeline : undefined,
     notes: total === 0 ? [input.notes, "no checks were executed"].filter(Boolean).join("; ") : input.notes,
+    ...(input.ticket ? { ticket: input.ticket } : {}),
+    ...(acMatrix ? { ac_matrix: acMatrix, ac_summary: summarizeAc(acMatrix) } : {}),
   };
 }
