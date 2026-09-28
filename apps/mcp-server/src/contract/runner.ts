@@ -134,6 +134,8 @@ export async function runContract(
   const saved: Record<string, unknown> = {};
   const startedProcs: string[] = [];
   const startedServices: string[] = [];
+  const stepResults = new Map<number, string[]>();
+  const executed = new Set<number>();
   const ev = (kind: string, data: unknown) => evidence.push({ kind, data, timestamp: new Date().toISOString() });
 
   try {
@@ -157,6 +159,11 @@ export async function runContract(
         results.push(mkResult(step, "custom", `step ${i + 1} (${step.kind})`, false, [(err as Error).message]));
       }
       const added = results.slice(before);
+      executed.add(i);
+      stepResults.set(
+        i,
+        added.map((r) => r.id),
+      );
       const outcome =
         added.length === 0 ? "ok" : added.every((r) => r.status === "passed") ? "passed" : added[0]!.status;
       opts.onStep?.(i, step, outcome);
@@ -181,7 +188,9 @@ export async function runContract(
     }
   }
 
-  const finalReport = report({ results, evidence, sandbox_id: sid, notes: contract.name });
+  const ac = contract.ac ? acFromSteps(contract, results, stepResults, executed) : undefined;
+  const ticket = contract.ticket ? { ...contract.ticket, sources: contract.sources } : undefined;
+  const finalReport = report({ results, evidence, sandbox_id: sid, notes: contract.name, ticket, ac });
   await sandboxDestroy({ sandbox_id: sid }).catch(() => undefined);
   return { ...finalReport, contract: contract.name, sandbox_id: sid, artifacts_dir: sb.artifacts_dir };
 
@@ -444,4 +453,38 @@ export async function runContract(
 export async function runContractFile(file: string, cfg: ServerConfig, opts: ContractRunOptions = {}) {
   const { contract, dir } = await loadContract(file);
   return runContract(contract, dir, cfg, opts);
+}
+
+/**
+ * Turn step-level `covers` into report `ac[].covered_by`. A covering step that
+ * produced no result gets one, so the AC shows not_run / unknown instead of
+ * looking uncovered: skipped (stop_on_failure) is not_run; a step without an
+ * assertion (command with no expect_exit) is unknown.
+ */
+export function acFromSteps(
+  contract: Contract,
+  results: ReportResult[],
+  stepResults: Map<number, string[]>,
+  executed: Set<number>,
+) {
+  const covered = new Map<string, string[]>();
+  contract.steps.forEach((step, i) => {
+    if (!step.covers?.length) return;
+    let ids = stepResults.get(i) ?? [];
+    if (ids.length === 0) {
+      const ran = executed.has(i);
+      const r = mkResult(step, "custom", `step ${i + 1} (${step.kind})`, ran ? "blocked" : "not_run", [
+        ran ? "step covers an AC but made no assertion" : "step did not run",
+      ]);
+      if (ran) r.status = "unknown";
+      results.push(r);
+      ids = [r.id];
+    }
+    for (const cv of step.covers) {
+      const acId = typeof cv === "string" ? cv : cv.ac;
+      const refs = typeof cv === "string" ? ids : ids.map((id) => `${id}::${cv.case}`);
+      covered.set(acId, [...(covered.get(acId) ?? []), ...refs]);
+    }
+  });
+  return (contract.ac ?? []).map((a) => ({ ...a, covered_by: covered.get(a.id) ?? [] }));
 }

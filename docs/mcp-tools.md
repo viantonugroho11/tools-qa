@@ -85,6 +85,16 @@ The snapshot kinds work like this:
 
 See `examples/contracts/orders-api-v2.yaml` and `apps/mcp-server/src/contract/schema.ts`.
 
+## Contract format (v3, ticket-first)
+
+See `examples/contracts/ticket-v3.yaml`. v3 adds:
+
+- `ticket` (`key`, `summary`, `epic`, `related`) and `sources[]` (where the AC came from).
+- `ac[]`: `id` (`AC-n`), `criterion`, optional `manual` / `not_applicable` with a `reason`.
+- `covers` on any step: AC ids it verifies, or `{ ac, case }` for one parsed test case.
+
+The loader rejects a `covers` entry naming an undeclared AC, duplicate AC ids, and v3 fields under `version: 1|2`. A covering step that was skipped (`stop_on_failure`) counts as `not_run`. One that ran but asserted nothing (a `command` without `expect_exit`) counts as `unknown`. `contract_run` passes the result to `report` as `ticket` + `ac`, so the output has `ac_matrix`.
+
 Step kinds:
 
 `command` (`expect_exit`), `test`, `http` (`expect.status/json_path/body_contains/headers/max_duration_ms`), `assert`, `snapshot`, `file_assert`, `service_start`, `service_stop`, `program_start`, `program_stop` (`ref`), `browser`, `log_search` (`expect_matches`), `wait`.

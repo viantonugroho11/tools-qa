@@ -188,6 +188,7 @@ Deep dives, loaded on demand:
 - [`templates/self-test-ui-flow.yaml`](templates/self-test-ui-flow.yaml) — browser journey
 - [`templates/self-test-migration.yaml`](templates/self-test-migration.yaml) — DB migration
 - [`templates/self-test-bugfix.yaml`](templates/self-test-bugfix.yaml) — bugfix (reproduce-first)
+- [`templates/self-test-ticket.yaml`](templates/self-test-ticket.yaml) — ticket with acceptance criteria (contract v3)
 - [`templates/report.md`](templates/report.md) — final message shape
 - [`templates/failure-analysis.md`](templates/failure-analysis.md) — triage note
 
