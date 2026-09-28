@@ -36,8 +36,8 @@ Every call goes through `callTool`, which does three things:
 | `semantic_evaluate` | Optional LLM judgment, always `llm_judgment`, never counted as a pass. |
 | `timeline_get` | Ordered, monotonic sandbox events (`sandbox_created`, `process_started`, `healthcheck_passed`, `http_request`/`http_response`, `browser_step`, `test_*`, `egress_denied`, …). Filter with `kinds`, `since_seq`. |
 | `report` | Aggregate results. See [report output](#report-output) below. |
-| `baseline_save` | Persist a report to `.sandbox/history/<key>.json` (`key` defaults to git HEAD) and to `latest.json`. |
-| `report_diff` | Compare two reports (objects, or baseline keys like `latest`). Returns `regressions`, `fixed`, `changed`, `added`, `removed`, `has_regressions`. |
+| `baseline_save` | Persist a report to `.sandbox/history/<key>.json` and to `latest.json`. `key` defaults to `<ticket>@<branch>` when the report has a `ticket` (and also writes `<ticket>@latest`), else to git HEAD. |
+| `report_diff` | Compare two reports (objects, or baseline keys like `latest`). Returns `regressions`, `fixed`, `changed`, `added`, `removed`, `has_regressions`. When either report has an `ac_matrix`, also `ac` (`regressions`, `fixed`, `changed`, `added`, `removed`, `criterion_changed`, `ticket_changed`), and an AC that stopped passing counts toward `has_regressions`. |
 | `contract_run` | Execute a v1/v2 contract YAML end to end and return the final report. |
 
 ### test_run options

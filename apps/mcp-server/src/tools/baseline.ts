@@ -5,10 +5,18 @@ import { execFileSync } from "node:child_process";
 import { getSandbox } from "../runtime/sandbox.js";
 
 export const HISTORY_DIR = ".sandbox/history";
-const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
 const CheckSchema = z.object({ name: z.string(), type: z.string(), status: z.string() }).passthrough();
-const ReportLikeSchema = z.object({ status: z.string().optional(), checks: z.array(CheckSchema) }).passthrough();
+const AcRowSchema = z.object({ id: z.string(), criterion: z.string().optional(), status: z.string() }).passthrough();
+const ReportLikeSchema = z
+  .object({
+    status: z.string().optional(),
+    checks: z.array(CheckSchema),
+    ticket: z.object({ key: z.string() }).passthrough().optional(),
+    ac_matrix: z.array(AcRowSchema).optional(),
+  })
+  .passthrough();
 type ReportLike = z.infer<typeof ReportLikeSchema>;
 
 function gitHead(workspace: string): string | undefined {
@@ -21,6 +29,26 @@ function gitHead(workspace: string): string | undefined {
   }
 }
 
+function gitBranch(workspace: string): string | undefined {
+  try {
+    // symbolic-ref works before the first commit and fails when detached.
+    return execFileSync("git", ["symbolic-ref", "--short", "HEAD"], {
+      cwd: workspace,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .toString()
+      .trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** "MM-2527" + "feat/MM-2527-rac" -> "MM-2527@feat-MM-2527-rac" (filename-safe, <= 128 chars). */
+export function ticketKey(ticket: string, branch: string | undefined): string {
+  const safe = (x: string) => x.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return `${safe(ticket)}@${safe(branch ?? "detached") || "detached"}`.slice(0, 128);
+}
+
 function historyFile(workspace: string, key: string): string {
   if (!KEY_RE.test(key)) throw new Error(`invalid baseline key "${key}"`);
   return path.join(workspace, HISTORY_DIR, `${key}.json`);
@@ -29,13 +57,17 @@ function historyFile(workspace: string, key: string): string {
 export const BaselineSaveInputSchema = z.object({
   sandbox_id: z.string(),
   report: ReportLikeSchema.describe("output of the report tool"),
-  key: z.string().optional().describe("defaults to the workspace git HEAD sha"),
+  key: z
+    .string()
+    .optional()
+    .describe("defaults to <ticket>@<branch> when the report has a ticket, else the workspace git HEAD sha"),
 });
 export type BaselineSaveInput = z.infer<typeof BaselineSaveInputSchema>;
 
 export async function baselineSave(input: BaselineSaveInput) {
   const sb = getSandbox(input.sandbox_id);
-  const key = input.key ?? gitHead(sb.spec.workspace);
+  const ticket = input.report.ticket?.key;
+  const key = input.key ?? (ticket ? ticketKey(ticket, gitBranch(sb.spec.workspace)) : gitHead(sb.spec.workspace));
   if (!key) throw new Error("no key given and the workspace is not a git repository");
   const file = historyFile(sb.spec.workspace, key);
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -43,6 +75,12 @@ export async function baselineSave(input: BaselineSaveInput) {
   await fs.writeFile(file, JSON.stringify(doc, null, 2) + "\n");
   // `latest` pointer for "compare against the last saved run".
   await fs.writeFile(path.join(path.dirname(file), "latest.json"), JSON.stringify(doc, null, 2) + "\n");
+  // Per-ticket pointer: compare against the last run for this ticket on any branch.
+  if (ticket)
+    await fs.writeFile(
+      historyFile(sb.spec.workspace, ticketKey(ticket, "latest")),
+      JSON.stringify(doc, null, 2) + "\n",
+    );
   return { key, path: file };
 }
 
@@ -54,6 +92,48 @@ export interface ReportDiff {
   removed: Array<{ name: string; type: string; status: string }>;
   unchanged: number;
   status_change?: { from?: string; to?: string };
+  /** Present when either report has an AC matrix. Keyed by AC id. */
+  ac?: {
+    regressions: Array<{ id: string; from: string; to: string }>;
+    fixed: Array<{ id: string; from: string; to: string }>;
+    changed: Array<{ id: string; from: string; to: string }>;
+    added: Array<{ id: string; status: string }>;
+    removed: Array<{ id: string; status: string }>;
+    criterion_changed: string[];
+    ticket_changed?: { from?: string; to?: string };
+  };
+}
+
+function diffAc(base: ReportLike, head: ReportLike): ReportDiff["ac"] {
+  if (!base.ac_matrix && !head.ac_matrix) return undefined;
+  const b = new Map((base.ac_matrix ?? []).map((a) => [a.id, a]));
+  const h = new Map((head.ac_matrix ?? []).map((a) => [a.id, a]));
+  const out: NonNullable<ReportDiff["ac"]> = {
+    regressions: [],
+    fixed: [],
+    changed: [],
+    added: [],
+    removed: [],
+    criterion_changed: [],
+  };
+  for (const [id, ha] of h) {
+    const ba = b.get(id);
+    if (!ba) {
+      out.added.push({ id, status: ha.status });
+      continue;
+    }
+    if (ba.criterion !== undefined && ha.criterion !== undefined && ba.criterion !== ha.criterion) {
+      out.criterion_changed.push(id);
+    }
+    if (ba.status === ha.status) continue;
+    const entry = { id, from: ba.status, to: ha.status };
+    if (ba.status === "passed") out.regressions.push(entry);
+    else if (ha.status === "passed") out.fixed.push(entry);
+    else out.changed.push(entry);
+  }
+  for (const [id, ba] of b) if (!h.has(id)) out.removed.push({ id, status: ba.status });
+  if (base.ticket?.key !== head.ticket?.key) out.ticket_changed = { from: base.ticket?.key, to: head.ticket?.key };
+  return out;
 }
 
 /** Pure comparison of two reports, keyed by (type, name). */
@@ -79,6 +159,8 @@ export function diffReports(base: ReportLike, head: ReportLike): ReportDiff {
   }
   for (const [key, bc] of b) if (!h.has(key)) out.removed.push({ name: bc.name, type: bc.type, status: bc.status });
   if (base.status !== head.status) out.status_change = { from: base.status, to: head.status };
+  const ac = diffAc(base, head);
+  if (ac) out.ac = ac;
   return out;
 }
 
@@ -86,7 +168,9 @@ const ReportRefSchema = z.union([z.string().describe("baseline key, e.g. a git s
 
 export const ReportDiffInputSchema = z.object({
   sandbox_id: z.string(),
-  base: ReportRefSchema,
+  base: ReportRefSchema.describe(
+    "report object, or a baseline key: git sha, 'latest', '<ticket>@<branch>', '<ticket>@latest'",
+  ),
   head: ReportRefSchema,
 });
 export type ReportDiffInput = z.infer<typeof ReportDiffInputSchema>;
@@ -106,5 +190,5 @@ export async function reportDiff(input: ReportDiffInput) {
     resolveRef(sb.spec.workspace, input.head),
   ]);
   const d = diffReports(base, head);
-  return { ...d, has_regressions: d.regressions.length > 0 };
+  return { ...d, has_regressions: d.regressions.length > 0 || (d.ac?.regressions.length ?? 0) > 0 };
 }
