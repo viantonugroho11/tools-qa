@@ -18,6 +18,7 @@ Never confuse:
 
 Execution primitives (all in this repo's MCP server):
 
+- **Ticket / scope:** `ticket_detect`, `scope_from_changes`
 - **Discover / sandbox:** `project_detect`, `test_discover`, `sandbox_create`, `sandbox_destroy`, `command_run`
 - **Run things:** `program_run`, `program_stop`, `service_start`, `service_stop`, `service_logs`
 - **Tests:** `test_run` (`runs`/`mode` for flakes, `parser` for per-case results), `test_run_batch` (independent suites in parallel), `coverage_report`, `contract_run` (execute a contract YAML end-to-end)
@@ -34,6 +35,8 @@ The server enforces some rules for you. Treat the signals below as information, 
 The MCP server never reasons about correctness — it only executes and returns evidence. All reasoning happens here.
 
 ## Phase 1 — Understand
+
+If the task references a ticket (Jira URL, a key like `MM-2527`, or "self-test this ticket"), or the branch name carries a key, follow [`playbooks/ticket.md`](playbooks/ticket.md) first. It sets the scope and the acceptance criteria the report must answer.
 
 Before writing any test:
 1. Call `project_detect` on the workspace. Read the response: languages, test frameworks, Docker, existing scripts.
@@ -154,6 +157,7 @@ If any level was skipped, mark it `NOT_RUN` with a reason, and set the final sta
 
 Deep dives, loaded on demand:
 
+- **Tickets** — [`references/ticket-context.md`](references/ticket-context.md)
 - **Strategy** — [`references/test-strategy.md`](references/test-strategy.md), [`references/level-selection.md`](references/level-selection.md), [`references/test-contract.md`](references/test-contract.md)
 - **Execution** — [`references/tool-cookbook.md`](references/tool-cookbook.md), [`references/framework-adapters.md`](references/framework-adapters.md), [`references/environment.md`](references/environment.md)
 - **Kinds of testing** — [`references/e2e-testing.md`](references/e2e-testing.md), [`references/security-testing.md`](references/security-testing.md), [`references/performance-testing.md`](references/performance-testing.md), [`references/db-testing.md`](references/db-testing.md), [`references/adversarial-testing.md`](references/adversarial-testing.md), [`references/regression-testing.md`](references/regression-testing.md), [`references/regression-scope.md`](references/regression-scope.md)
@@ -169,6 +173,7 @@ Deep dives, loaded on demand:
 
 ## Playbooks (task-shape → steps)
 
+- [`playbooks/ticket.md`](playbooks/ticket.md) — self-test a ticket: detect → AC → scope → run → AC matrix
 - [`playbooks/new-endpoint.md`](playbooks/new-endpoint.md) — add / modify HTTP endpoint
 - [`playbooks/bug-repro.md`](playbooks/bug-repro.md) — reproduce-first bug fix
 - [`playbooks/refactor.md`](playbooks/refactor.md) — behavior-preserving change
