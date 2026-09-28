@@ -67,6 +67,21 @@ function requestIdsOf(r: ReportResult): string[] {
   return [...ids];
 }
 
+/**
+ * AC backed by a whole test suite (no per-case results) prove less than they
+ * look: the suite may pass without the one case that matters. Point the agent
+ * at `parser`.
+ */
+function wholeSuiteNote(acMatrix: ReturnType<typeof buildAcMatrix> | undefined, results: ReportResult[]) {
+  if (!acMatrix) return undefined;
+  const suites = new Set(
+    results.filter((r) => r.type !== "api" && r.type !== "custom" && !r.cases?.length).map((r) => r.id),
+  );
+  const refs = [...new Set(acMatrix.flatMap((a) => a.covered_by).filter((ref) => suites.has(ref)))];
+  if (refs.length === 0) return undefined;
+  return `AC covered by whole suites without per-case results (${refs.join(", ")}); rerun with test_run.parser to map single cases`;
+}
+
 export function report(raw: ReportInput) {
   const input = ReportInputSchema.parse(raw);
   const results = input.results;
@@ -153,7 +168,10 @@ export function report(raw: ReportInput) {
     coverage: input.coverage,
     evidence,
     timeline: sb ? sb.timeline : undefined,
-    notes: total === 0 ? [input.notes, "no checks were executed"].filter(Boolean).join("; ") : input.notes,
+    notes:
+      [input.notes, total === 0 ? "no checks were executed" : undefined, wholeSuiteNote(acMatrix, results)]
+        .filter(Boolean)
+        .join("; ") || undefined,
     ...(input.ticket ? { ticket: input.ticket } : {}),
     ...(acMatrix ? { ac_matrix: acMatrix, ac_summary: summarizeAc(acMatrix) } : {}),
   };

@@ -81,6 +81,13 @@ describe("report AC matrix", () => {
     expect(r).not.toHaveProperty("ac_matrix");
   });
 
+  it("notes AC that rely on a whole suite without per-case results", () => {
+    const r = report({ results, ac: [{ id: "AC-1", criterion: "a", covered_by: ["unit", "e2e::creates segment"] }] });
+    expect(r.notes).toContain("whole suites without per-case results (unit)");
+    const clean = report({ results, ac: [{ id: "AC-1", criterion: "a", covered_by: ["e2e::creates segment"] }] });
+    expect(clean.notes).toBeUndefined();
+  });
+
   it("rejects malformed AC ids", () => {
     expect(() => report({ results: [], ac: [{ id: "1", criterion: "a" }] })).toThrow();
   });
