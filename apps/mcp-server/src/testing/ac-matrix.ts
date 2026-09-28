@@ -1,0 +1,105 @@
+import { z } from "zod";
+
+export const TicketSourceSchema = z.object({
+  kind: z.enum(["jira", "confluence", "user", "other"]),
+  ref: z.string().describe("issue key, page id@version, or 'chat'"),
+  note: z.string().optional(),
+});
+
+export const TicketSchema = z.object({
+  key: z.string(),
+  summary: z.string().optional(),
+  url: z.string().optional(),
+  epic: z.string().optional(),
+  related: z.array(z.string()).optional(),
+  sources: z.array(TicketSourceSchema).optional().describe("where the ticket context and AC came from"),
+});
+
+export const AcItemSchema = z.object({
+  id: z.string().regex(/^AC-\d+$/, "AC ids look like AC-1"),
+  criterion: z.string(),
+  covered_by: z
+    .array(z.string())
+    .default([])
+    .describe("result ids, or '<result id>::<case name>' for one parsed test case"),
+  manual: z.object({ reason: z.string().min(1) }).optional(),
+  not_applicable: z.object({ reason: z.string().min(1) }).optional(),
+});
+
+export type Ticket = z.infer<typeof TicketSchema>;
+export type AcItem = z.infer<typeof AcItemSchema>;
+
+export type AcStatus =
+  "passed" | "failed" | "not_run" | "blocked" | "unknown" | "manual" | "n_a" | "not_covered" | "unresolved_ref";
+
+export interface AcRow {
+  id: string;
+  criterion: string;
+  covered_by: string[];
+  status: AcStatus;
+  reason?: string;
+  refs: Array<{ ref: string; status: string }>;
+}
+
+type RefStatus = "passed" | "failed" | "not_run" | "blocked" | "unknown" | "missing";
+
+interface ResultLike {
+  id: string;
+  status: string;
+  flaky?: boolean;
+  cases?: Array<{ id: string; name: string; status: string }>;
+}
+
+function resolveRef(ref: string, byId: Map<string, ResultLike>): RefStatus {
+  const sep = ref.indexOf("::");
+  const r = byId.get(sep === -1 ? ref : ref.slice(0, sep));
+  if (!r) return "missing";
+  if (sep === -1) return (r.flaky && r.status === "passed" ? "unknown" : r.status) as RefStatus;
+  const name = ref.slice(sep + 2);
+  const c = r.cases?.find((x) => x.name === name || x.id === name);
+  return c ? (c.status as RefStatus) : "missing";
+}
+
+// Worst status wins.
+const SEVERITY: RefStatus[] = ["missing", "failed", "blocked", "not_run", "unknown", "passed"];
+
+export function buildAcMatrix(ac: AcItem[], results: ResultLike[]): AcRow[] {
+  const byId = new Map(results.map((r) => [r.id, r]));
+  return ac.map((item) => {
+    const refs = item.covered_by.map((ref) => ({ ref, status: resolveRef(ref, byId) }));
+    const base = { id: item.id, criterion: item.criterion, covered_by: item.covered_by, refs };
+    if (item.not_applicable) return { ...base, status: "n_a", reason: item.not_applicable.reason };
+    if (refs.length === 0) {
+      return item.manual
+        ? { ...base, status: "manual", reason: item.manual.reason }
+        : { ...base, status: "not_covered" };
+    }
+    const worst = SEVERITY.find((s) => refs.some((r) => r.status === s))!;
+    if (worst === "missing") {
+      const bad = refs.filter((r) => r.status === "missing").map((r) => r.ref);
+      return { ...base, status: "unresolved_ref", reason: `unknown reference: ${bad.join(", ")}` };
+    }
+    // Automated evidence is partial when the AC also declares a manual part.
+    if (worst === "passed" && item.manual) return { ...base, status: "manual", reason: item.manual.reason };
+    return { ...base, status: worst };
+  });
+}
+
+export function summarizeAc(rows: AcRow[]) {
+  const by = (s: AcStatus) => rows.filter((r) => r.status === s).length;
+  return {
+    total: rows.length,
+    passed: by("passed"),
+    failed: by("failed"),
+    manual: by("manual"),
+    n_a: by("n_a"),
+    not_covered: by("not_covered"),
+    unresolved_ref: by("unresolved_ref"),
+    not_run: by("not_run") + by("blocked") + by("unknown"),
+  };
+}
+
+/** Anything short of passed / n_a means the ticket is not fully verified. */
+export function acFullyVerified(rows: AcRow[]): boolean {
+  return rows.every((r) => r.status === "passed" || r.status === "n_a");
+}

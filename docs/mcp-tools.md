@@ -54,6 +54,16 @@ Every call goes through `callTool`, which does three things:
 - `failures[].related_evidence`: evidence that shares a `request_id` with the failure.
 - `timeline`, included when you pass `sandbox_id`.
 - `coverage`, when attached.
+- `ticket`, echoed back when you pass it (`key`, `summary`, `epic`, `related`, `sources[]` saying where the AC came from).
+- `ac_matrix` + `ac_summary`, when you pass `ac[]`. Each AC lists `covered_by` refs: a result `id`, or `<result id>::<case name>` for one parsed test case. The status of each AC is derived from those refs, never declared:
+  - `passed`: every ref resolved and passed (a flaky pass counts as `unknown`).
+  - `failed` / `not_run` / `blocked` / `unknown`: the worst status among the refs.
+  - `manual`: no automated ref, or an automated part plus a declared manual part (`manual.reason` is required).
+  - `n_a`: declared with `not_applicable.reason`.
+  - `not_covered`: no refs and nothing declared.
+  - `unresolved_ref`: a ref that matches no result or case (catches typos).
+
+  If any AC is not `passed` or `n_a`, the final `status` is at most `partially_verified`.
 
 ## Assertion kinds
 
