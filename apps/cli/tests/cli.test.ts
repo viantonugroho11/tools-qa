@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { parseFlags } from "../src/flags.js";
+import { parseFlags, parseVars } from "../src/flags.js";
 import { formatSummary, toJUnit, type CliReport } from "../src/format.js";
 import { configTarget, installConfig, mergeConfig, serverEntry } from "../src/install-config.js";
 import { installSkill, skillsDir } from "../src/install-skill.js";
@@ -35,6 +35,15 @@ describe("flags", () => {
       quiet: true,
       junit: "j.xml",
     });
+  });
+});
+
+describe("--var", () => {
+  it("collects repeatable vars and parses JSON-ish values", () => {
+    const f = parseFlags(["run", "c.yaml", "--var", "port=4300", "--var=base=http://x:1/a=b", "--var", "on=true"]);
+    expect(f.var).toEqual(["port=4300", "base=http://x:1/a=b", "on=true"]);
+    expect(parseVars(f.var as string[])).toEqual({ port: 4300, base: "http://x:1/a=b", on: true });
+    expect(() => parseVars(["nokey"])).toThrow(/key=value/);
   });
 });
 
@@ -164,6 +173,8 @@ describe("cli binary", () => {
       cliJs,
       "run",
       path.join(repoRoot, "examples/contracts/orders-api-v2.yaml"),
+      "--var",
+      `port=${5500 + Math.floor(Math.random() * 400)}`,
       "--quiet",
     ]);
     expect(JSON.parse(ok.stdout).status).toBe("passed");

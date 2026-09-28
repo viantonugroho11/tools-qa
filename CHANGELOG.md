@@ -5,9 +5,12 @@ All notable changes to this project are documented here. Format loosely follows 
 ## [Unreleased]
 
 ### Added
+- `ai-self-test run --var key=value` (repeatable) and `contract_run { vars }` override a contract's `vars`, for example to pick a free port in CI.
 - `ai-self-test install-skill <cursor|claude|codex|agents> [--copy]` installs the skill where each agent auto-discovers it. It is a symlink by default and never clobbers a foreign skill.
 
 ### Fixed
+- `program_stop` / `service_stop` only signalled the wrapper `sh`, so the real program could keep running and hold its port. Stops now signal the whole process group, on both runtimes.
+- Examples and tests used quoted `node --test "tests/*.test.js"` globs, which Node 20 does not expand.
 - `install-config` wrote the backup of a client config (often holding API tokens) with `0644`. The original file mode (e.g. `0600`) is now kept on both the backup and the rewritten file, and new files are created `0600`.
 - `install-config` wrote a bare `"node"` command. GUI clients such as Cursor and Claude Desktop do not load the shell PATH, so nvm/asdf/volta installs were not found. It now writes the absolute Node path.
 - `ticket_detect` — detect the ticket key from hints, branch, commits and the open PR, with confidence and a clarifying question when ambiguous (#4). (apps/mcp-server/src/tools/ticket-detect.ts)
