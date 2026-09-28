@@ -34,6 +34,7 @@ import { kafkaProduce, kafkaConsume, KafkaProduceInputSchema, KafkaConsumeInputS
 import { timelineGet, TimelineGetInputSchema } from "./tools/timeline-get.js";
 import { baselineSave, reportDiff, BaselineSaveInputSchema, ReportDiffInputSchema } from "./tools/baseline.js";
 import { contractRun, ContractRunInputSchema } from "./tools/contract-run.js";
+import { ticketDetect, TicketDetectInputSchema } from "./tools/ticket-detect.js";
 
 export interface ToolDef {
   name: string;
@@ -210,6 +211,12 @@ export function buildTools(cfg: ServerConfig): ToolDef[] {
       "Execute a self-test contract YAML end-to-end (sandbox, steps, expectations) and return the final report.",
       ContractRunInputSchema,
       (i) => contractRun(i, cfg),
+    ),
+    def(
+      "ticket_detect",
+      "Detect the Jira-style ticket key for the current change from hints (URLs, chat), git branch, commits and the open PR. Returns key + confidence, or a question to ask when ambiguous.",
+      TicketDetectInputSchema,
+      ticketDetect,
     ),
   ];
 }
