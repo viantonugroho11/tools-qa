@@ -13,6 +13,7 @@ Every call goes through `callTool`, which does three things:
 | Tool | Purpose |
 | --- | --- |
 | `project_detect` | Detect languages, test frameworks, infra, and scripts in a workspace. |
+| `ticket_detect` | Find the ticket key for the change. Sources in priority order: `hints` (Jira URL / chat text) > git branch > last commit > open PR (`gh`) > commits in `base_ref..HEAD`. Returns `key`, `confidence` (`high`/`medium`/`low`/`none`), `candidates`, and a `question` to ask the user when ambiguous. `project_keys` (or `AI_SELF_TEST_TICKET_PROJECTS`) restricts projects. |
 | `test_discover` | Enumerate test files for the detected (or given) framework, plus a filter example. |
 | `sandbox_create` | Create a sandbox. Inputs: `runtime`, `network`, `allowHosts` (wildcards and presets), `ports` (docker), `cache`, `egressProxy`, `timeoutSeconds`. Returns `sandbox_id`, `egress_proxy`, `artifacts_dir`. |
 | `sandbox_destroy` | Stop services, programs, container and proxy. Returns `egress_denials`. |

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `ticket_detect` — detect the ticket key from hints, branch, commits and the open PR, with confidence and a clarifying question when ambiguous (#4). (apps/mcp-server/src/tools/ticket-detect.ts)
+
 ## [0.3.0] — 2026-09-28
 
 Completes every item in `docs/roadmap.md`, fixes several security gaps found in review, and makes the toolkit usable when the agent and/or the MCP server run inside Docker.
