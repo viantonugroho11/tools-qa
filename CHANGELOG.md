@@ -13,6 +13,7 @@ All notable changes to this project are documented here. Format loosely follows 
 
 ### Documentation
 - How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).
+- `report` accepts `ticket` and `ac[]` and returns `ac_matrix` + `ac_summary`: a derived status per acceptance criterion (`passed`, `failed`, `manual`, `n_a`, `not_covered`, `unresolved_ref`, …). An AC that is not verified caps the final status at `partially_verified`. The CLI summary prints the ticket and the AC rows (#7). (apps/mcp-server/src/testing/ac-matrix.ts)
 
 ## [0.3.0] — 2026-09-28
 
