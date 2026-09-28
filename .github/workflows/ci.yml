@@ -124,12 +124,15 @@ jobs:
           contract: examples/contracts/negative/orders-wrong-expectation.yaml
           artifact-name: action-red
 
+      # A failed composite action exposes no outputs, so the red status is read from
+      # the report it wrote (the red run is the last writer of this directory).
       - name: Assert outcomes
         env:
           GREEN: ${{ steps.green.outputs.status }}
-          RED: ${{ steps.red.outputs.status }}
           RED_OUTCOME: ${{ steps.red.outcome }}
+          RED_REPORT: ${{ runner.temp }}/ai-self-test/report.json
         run: |
+          RED=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.RED_REPORT, "utf8")).status')
           echo "green=$GREEN red=$RED red_outcome=$RED_OUTCOME"
           test "$GREEN" = "passed"
           test "$RED" = "failed"
