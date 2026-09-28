@@ -158,7 +158,7 @@ If any level was skipped, mark it `NOT_RUN` with a reason, and set the final sta
 
 Deep dives, loaded on demand:
 
-- **Tickets** — [`references/ticket-context.md`](references/ticket-context.md)
+- **Tickets** — [`references/ticket-context.md`](references/ticket-context.md), [`references/ticket-writeback.md`](references/ticket-writeback.md)
 - **Strategy** — [`references/test-strategy.md`](references/test-strategy.md), [`references/level-selection.md`](references/level-selection.md), [`references/test-contract.md`](references/test-contract.md)
 - **Execution** — [`references/tool-cookbook.md`](references/tool-cookbook.md), [`references/framework-adapters.md`](references/framework-adapters.md), [`references/environment.md`](references/environment.md)
 - **Kinds of testing** — [`references/e2e-testing.md`](references/e2e-testing.md), [`references/security-testing.md`](references/security-testing.md), [`references/performance-testing.md`](references/performance-testing.md), [`references/db-testing.md`](references/db-testing.md), [`references/adversarial-testing.md`](references/adversarial-testing.md), [`references/regression-testing.md`](references/regression-testing.md), [`references/regression-scope.md`](references/regression-scope.md)
