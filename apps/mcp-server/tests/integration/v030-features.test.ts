@@ -150,7 +150,7 @@ describe("per-case parser on the node sample", () => {
     const r = await testRun({
       sandbox_id: sb.sandbox_id,
       type: "unit",
-      command: 'node --test --test-reporter=tap "tests/*.test.js"',
+      command: "node --test --test-reporter=tap tests/*.test.js",
       parser: "tap",
     });
     expect(r.status).toBe("passed");
@@ -163,7 +163,7 @@ describe("per-case parser on the node sample", () => {
     const r = await testRun({
       sandbox_id: sb.sandbox_id,
       type: "unit",
-      command: 'node --test --test-reporter=junit --test-reporter-destination=.sandbox/junit.xml "tests/*.test.js"',
+      command: "node --test --test-reporter=junit --test-reporter-destination=.sandbox/junit.xml tests/*.test.js",
       parser: "junit",
       report_file: ".sandbox/junit.xml",
     });
@@ -323,16 +323,20 @@ describe("regression baseline store", () => {
 describe("contract_run", () => {
   it("executes the v2 example end-to-end through the MCP tool", async () => {
     const tools = buildTools(cfg);
+    // Random port: a fixed one collides with parallel or leftover runs on CI.
+    const port = 5000 + Math.floor(Math.random() * 500);
     const r = await callTool(tools, "contract_run", {
       path: path.join(repoRoot, "examples/contracts/orders-api-v2.yaml"),
+      vars: { port },
     });
-    expect(r.ok).toBe(true);
+    expect(r.ok, r.error).toBe(true);
     const rep = r.result as {
       status: string;
       summary: { total: number; passed: number };
       checks: Array<{ type: string }>;
+      failures: unknown[];
     };
-    expect(rep.status).toBe("passed");
+    expect(rep.status, JSON.stringify(rep.failures, null, 2)).toBe("passed");
     expect(rep.summary.total).toBe(5);
     expect(new Set(rep.checks.map((c) => c.type))).toEqual(new Set(["unit", "api", "custom"]));
   }, 60_000);

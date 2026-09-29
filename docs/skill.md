@@ -2,7 +2,26 @@
 
 Source: [`skills/self-test/SKILL.md`](../skills/self-test/SKILL.md)
 
-## Install (Claude Code)
+## Install
+
+```bash
+node apps/cli/dist/index.js install-skill cursor   # ~/.cursor/skills/self-test
+node apps/cli/dist/index.js install-skill claude   # ~/.claude/skills/self-test
+node apps/cli/dist/index.js install-skill codex    # ~/.codex/skills/self-test
+node apps/cli/dist/index.js install-skill agents   # ~/.agents/skills/self-test
+```
+
+- The default is a symlink, so the skill follows the repository. Use `--copy` for a snapshot.
+- Cursor discovers skills in `~/.cursor/skills/` for every project. It also reads `~/.claude/skills/`, so one install covers both.
+- The command refuses to replace a `self-test` skill that it did not install itself.
+
+Pair it with the MCP server:
+
+```bash
+node apps/cli/dist/index.js install-config cursor
+```
+
+## Install manually (Claude Code)
 
 ```
 mkdir -p ~/.claude/skills/self-test

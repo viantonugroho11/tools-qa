@@ -56,6 +56,8 @@ export interface EntryOptions {
   /** Host workspace to mount when docker=true. */
   workspace?: string;
   env?: Record<string, string>;
+  /** Node binary for the non-docker entry; defaults to the one running the CLI. */
+  node?: string;
 }
 
 /**
@@ -65,7 +67,9 @@ export interface EntryOptions {
  * the docker sandbox runtime keeps working (sibling containers).
  */
 export function serverEntry(opts: EntryOptions): ServerEntry {
-  if (!opts.docker) return { command: "node", args: [opts.serverJs], env: opts.env };
+  // Absolute node path: GUI clients (Cursor, Claude Desktop) do not load the shell PATH,
+  // so a bare "node" from nvm/asdf/volta is often not found.
+  if (!opts.docker) return { command: opts.node ?? process.execPath, args: [opts.serverJs], env: opts.env };
   const ws = opts.workspace ?? process.cwd();
   const args = [
     "run",
@@ -126,11 +130,16 @@ export async function installConfig(
   const changed = content !== raw;
   if (opts.dryRun || !changed) return { file: target.file, content, changed };
   await fs.mkdir(path.dirname(target.file), { recursive: true });
+  // Client configs often hold API tokens: keep the original permissions (e.g. 0600)
+  // on both the backup and the rewritten file; new files default to owner-only.
+  const mode = raw !== undefined ? (await fs.stat(target.file)).mode & 0o777 : 0o600;
   let backup: string | undefined;
   if (raw !== undefined) {
     backup = `${target.file}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-    await fs.writeFile(backup, raw);
+    await fs.writeFile(backup, raw, { mode });
+    await fs.chmod(backup, mode);
   }
-  await fs.writeFile(target.file, content);
+  await fs.writeFile(target.file, content, { mode });
+  await fs.chmod(target.file, mode);
   return { file: target.file, backup, content, changed };
 }

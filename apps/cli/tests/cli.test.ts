@@ -5,9 +5,10 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { parseFlags } from "../src/flags.js";
+import { parseFlags, parseVars } from "../src/flags.js";
 import { formatSummary, toJUnit, type CliReport } from "../src/format.js";
 import { configTarget, installConfig, mergeConfig, serverEntry } from "../src/install-config.js";
+import { installSkill, skillsDir } from "../src/install-skill.js";
 
 const run = promisify(execFile);
 const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,6 +35,15 @@ describe("flags", () => {
       quiet: true,
       junit: "j.xml",
     });
+  });
+});
+
+describe("--var", () => {
+  it("collects repeatable vars and parses JSON-ish values", () => {
+    const f = parseFlags(["run", "c.yaml", "--var", "port=4300", "--var=base=http://x:1/a=b", "--var", "on=true"]);
+    expect(f.var).toEqual(["port=4300", "base=http://x:1/a=b", "on=true"]);
+    expect(parseVars(f.var as string[])).toEqual({ port: 4300, base: "http://x:1/a=b", on: true });
+    expect(() => parseVars(["nokey"])).toThrow(/key=value/);
   });
 });
 
@@ -84,6 +94,12 @@ describe("install-config", () => {
     });
   });
 
+  it("local entry uses an absolute node path (GUI clients lack the shell PATH)", () => {
+    const e = serverEntry({ serverJs: "/srv.js" });
+    expect(path.isAbsolute(e.command)).toBe(true);
+    expect(e.args).toEqual(["/srv.js"]);
+  });
+
   it("docker entry mounts the workspace at the same path and shares the docker socket", () => {
     const e = serverEntry({ serverJs: "/unused", docker: true, workspace: "/Users/me/proj" });
     expect(e.command).toBe("docker");
@@ -108,11 +124,46 @@ describe("install-config", () => {
     expect(second.changed).toBe(false);
   });
 
+  it("preserves restrictive permissions on the config and its backup", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aist-cfg-"));
+    const file = path.join(dir, "mcp.json");
+    await fs.writeFile(file, JSON.stringify({ mcpServers: { s: { env: { TOKEN: "x" } } } }), { mode: 0o600 });
+    await fs.chmod(file, 0o600);
+    const r = await installConfig("cursor", { command: "node", args: ["/srv.js"] }, { file });
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    expect((await fs.stat(r.backup!)).mode & 0o777).toBe(0o600);
+  });
+
   it("refuses to overwrite a non-JSON config", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aist-cfg-"));
     const file = path.join(dir, "mcp.json");
     await fs.writeFile(file, "{ not json");
     await expect(installConfig("cursor", { command: "node", args: [] }, { file })).rejects.toThrow(/not valid JSON/);
+  });
+});
+
+describe("install-skill", () => {
+  const skillSrc = path.join(repoRoot, "skills/self-test");
+
+  it("symlinks the skill into the agent's skills dir and is idempotent", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "aist-home-"));
+    const r = await installSkill("cursor", skillSrc, { home });
+    expect(r).toMatchObject({ path: path.join(home, ".cursor/skills/self-test"), mode: "symlink", changed: true });
+    expect(await fs.readFile(path.join(r.path, "SKILL.md"), "utf8")).toContain("name: self-test");
+    expect((await installSkill("cursor", skillSrc, { home })).changed).toBe(false);
+    expect(skillsDir("claude", home)).toBe(path.join(home, ".claude/skills"));
+  });
+
+  it("copy mode can be re-run, but never clobbers a foreign skill", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "aist-home-"));
+    const r = await installSkill("agents", skillSrc, { home, copy: true });
+    expect((await fs.lstat(r.path)).isSymbolicLink()).toBe(false);
+    expect((await installSkill("agents", skillSrc, { home, copy: true })).changed).toBe(true);
+    const foreign = path.join(home, ".codex/skills/self-test");
+    await fs.mkdir(foreign, { recursive: true });
+    await fs.writeFile(path.join(foreign, "SKILL.md"), "mine");
+    await expect(installSkill("codex", skillSrc, { home })).rejects.toThrow(/not installed by ai-self-test/);
+    expect(await fs.readFile(path.join(foreign, "SKILL.md"), "utf8")).toBe("mine");
   });
 });
 
@@ -122,6 +173,8 @@ describe("cli binary", () => {
       cliJs,
       "run",
       path.join(repoRoot, "examples/contracts/orders-api-v2.yaml"),
+      "--var",
+      `port=${5500 + Math.floor(Math.random() * 400)}`,
       "--quiet",
     ]);
     expect(JSON.parse(ok.stdout).status).toBe("passed");

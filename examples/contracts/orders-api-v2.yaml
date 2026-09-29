@@ -4,9 +4,9 @@ version: 2
 name: orders-api-v2
 workspace: ../node-service
 
+# Override with `--var port=<n>` (CLI) or `contract_run { vars: { port } }`.
 vars:
   port: 4211
-  base: http://localhost:4211
 
 objective:
   - agent can create an order via POST /orders and read it back
@@ -21,21 +21,20 @@ steps:
   - kind: test
     name: node unit tests (per-case via TAP)
     type: unit
-    command: node --test --test-reporter=tap "tests/*.test.js"
+    command: node --test --test-reporter=tap tests/*.test.js
     parser: tap
 
   - kind: program_start
     id: api
     command: node src/server.js
-    env: { PORT: "4211" }
-    port: 4211
-    healthcheck: ${vars.base}/health
+    env: { PORT: "${vars.port}" }
+    healthcheck: http://localhost:${vars.port}/health
 
   - kind: http
     id: create
     name: create order
     method: POST
-    url: ${vars.base}/orders
+    url: http://localhost:${vars.port}/orders
     body: { product_id: "P-1", amount: 10000 }
     expect:
       status: 201
@@ -43,7 +42,7 @@ steps:
 
   - kind: http
     name: read back created order
-    url: ${vars.base}/orders/${steps.create.body.order.id}
+    url: http://localhost:${vars.port}/orders/${steps.create.body.order.id}
     expect:
       status: 200
       json_path: { "$.order.id": "${steps.create.body.order.id}", "$.order.product_id": "P-1" }
@@ -52,7 +51,7 @@ steps:
     id: reject
     name: reject negative amount
     method: POST
-    url: ${vars.base}/orders
+    url: http://localhost:${vars.port}/orders
     body: { product_id: "P-1", amount: -1 }
     expect:
       status: 400

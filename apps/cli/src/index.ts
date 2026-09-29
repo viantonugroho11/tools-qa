@@ -7,12 +7,13 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, projectDetect, runContractFile, VERSION } from "@ai-self-test/mcp-server";
 import { CLIENTS, installConfig, serverEntry, type Client } from "./install-config.js";
 import { formatSummary, toJUnit, type CliReport } from "./format.js";
-import { parseFlags, type Flags } from "./flags.js";
+import { parseFlags, parseVars, type Flags } from "./flags.js";
+import { SKILL_TARGETS, installSkill, type SkillTarget } from "./install-skill.js";
 
 const USAGE = `ai-self-test v${VERSION} — self-test toolkit CLI
 
 Usage:
-  ai-self-test run <contract.yaml> [--out report.json] [--junit junit.xml] [--workspace <dir>] [--quiet]
+  ai-self-test run <contract.yaml> [--out report.json] [--junit junit.xml] [--workspace <dir>] [--var k=v]... [--quiet]
       Execute a self-test contract (v1 or v2). JSON report on stdout, human summary on stderr.
       Exit 0 = passed | partially_verified (unless --strict), 1 = failed, 2 = usage/contract error.
   ai-self-test detect [<workspace>]          Run project_detect and print the JSON
@@ -21,6 +22,8 @@ Usage:
   ai-self-test mcp-config [--docker]         Print a client config snippet
   ai-self-test install-config <client> [--docker] [--dry-run] [--file <path>] [--name <server-name>]
       Write the server into a client's config (backup first). Clients: ${CLIENTS.join(", ")}
+  ai-self-test install-skill <agent> [--copy] [--source <dir>]
+      Make the self-test skill discoverable (symlink by default). Agents: ${SKILL_TARGETS.join(", ")}
   ai-self-test version                       Print version
 
 Env vars: see docs/mcp-tools.md#config-env-vars
@@ -48,6 +51,7 @@ async function run(flags: Flags): Promise<number> {
   try {
     rep = (await runContractFile(file, cfg, {
       workspace: typeof flags.workspace === "string" ? path.resolve(flags.workspace) : undefined,
+      vars: parseVars(flags.var as string[] | undefined),
       onStep: flags.quiet
         ? undefined
         : (i, step, outcome) =>
@@ -210,6 +214,22 @@ async function main() {
           : r.changed
             ? `wrote ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}\nRestart ${client} to pick up the server.\n`
             : `${r.file} already up to date\n`,
+      );
+      process.exit(0);
+      break;
+    }
+    case "install-skill": {
+      const target = flags._[1] as SkillTarget | undefined;
+      if (!target || !SKILL_TARGETS.includes(target)) usage();
+      const source =
+        typeof flags.source === "string"
+          ? flags.source
+          : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../skills/self-test");
+      const r = await installSkill(target, source, { copy: !!flags.copy });
+      process.stderr.write(
+        r.changed
+          ? `installed ${r.mode} ${r.path}\nRestart ${target} (or start a new chat) to load the skill.\n`
+          : `${r.path} already installed\n`,
       );
       process.exit(0);
       break;

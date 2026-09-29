@@ -5,6 +5,8 @@ All notable changes to this project are documented here. Format loosely follows 
 ## [Unreleased]
 
 ### Added
+- `ai-self-test run --var key=value` (repeatable) and `contract_run { vars }` override a contract's `vars`, for example to pick a free port in CI.
+- `ai-self-test install-skill <cursor|claude|codex|agents> [--copy]` installs the skill where each agent auto-discovers it. It is a symlink by default and never clobbers a foreign skill.
 - `ticket_detect` — detect the ticket key from hints, branch, commits and the open PR, with confidence and a clarifying question when ambiguous (#4). (apps/mcp-server/src/tools/ticket-detect.ts)
 - Skill: `playbooks/ticket.md` (detect → resolve AC with Jira → Confluence → user fallback → scope → run → AC matrix → report) and `references/ticket-context.md` (fields, Confluence fallback, AC ids, source citation). `SKILL.md` routes ticket tasks to the playbook (#5).
 - `scope_from_changes` — derive the self-test scope from the git diff plus ticket key/keywords: changed files, feature directories, related tests with reasons, and test commands with parsers (#6). (apps/mcp-server/src/tools/scope-from-changes.ts)
@@ -15,6 +17,12 @@ All notable changes to this project are documented here. Format loosely follows 
 - Skill: `references/ticket-writeback.md` — opt-in Jira comment / QA-field write-back: confirm every write, never transition, comment template built from `ac_matrix` (#12).
 - Per-ticket baselines: `baseline_save` defaults the key to `<ticket>@<branch>` and keeps `<ticket>@latest`; `report_diff` compares AC matrices (`ac.regressions`, `fixed`, `criterion_changed`, …) and counts AC regressions in `has_regressions` (#13).
 - AC may carry an `llm_judgment` from `semantic_evaluate` for narrative criteria. It never makes an AC pass by itself (`manual`), and a `fail`/`unclear` verdict on top of passing checks makes the AC `unknown` (#14).
+
+### Fixed
+- `program_stop` / `service_stop` only signalled the wrapper `sh`, so the real program could keep running and hold its port. Stops now signal the whole process group, on both runtimes.
+- Examples and tests used quoted `node --test "tests/*.test.js"` globs, which Node 20 does not expand.
+- `install-config` wrote the backup of a client config (often holding API tokens) with `0644`. The original file mode (e.g. `0600`) is now kept on both the backup and the rewritten file, and new files are created `0600`.
+- `install-config` wrote a bare `"node"` command. GUI clients such as Cursor and Claude Desktop do not load the shell PATH, so nvm/asdf/volta installs were not found. It now writes the absolute Node path.
 
 ### Documentation
 - How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).

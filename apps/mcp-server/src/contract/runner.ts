@@ -101,6 +101,8 @@ function mkResult(
 export interface ContractRunOptions {
   /** Override the contract's workspace (absolute). */
   workspace?: string;
+  /** Override/extend the contract's `vars` (e.g. a free port in CI). */
+  vars?: Record<string, unknown>;
   onStep?: (index: number, step: Step, outcome: string) => void;
 }
 
@@ -143,7 +145,7 @@ export async function runContract(
       const rawStep = contract.steps[i]!;
       let step: Step;
       try {
-        step = interpolate(rawStep, { vars: contract.vars, steps: saved }) as Step;
+        step = interpolate(rawStep, { vars: { ...contract.vars, ...(opts.vars ?? {}) }, steps: saved }) as Step;
       } catch (err) {
         results.push(
           mkResult(rawStep, "custom", `step ${i + 1} (${rawStep.kind})`, "blocked", [(err as Error).message]),

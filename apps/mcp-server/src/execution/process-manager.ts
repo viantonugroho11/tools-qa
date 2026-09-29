@@ -49,7 +49,9 @@ export async function startProcess(sb: Sandbox, opts: StartOptions): Promise<Man
     // `docker exec` client alone would leave it running).
     const name = ensureContainer(sb);
     const env = { ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id };
-    const wrapped = `echo $$ > /tmp/${id}.pid; exec /bin/sh -c ${shq(opts.command)}`;
+    // setsid gives the program its own process group (pgid = the pid we record), so
+    // stopProcess can signal the whole tree; killing only `sh` would orphan children.
+    const wrapped = `exec setsid -w /bin/sh -c 'echo $$ > /tmp/${id}.pid; exec /bin/sh -c "$1"' _ ${shq(opts.command)}`;
     child = spawn(
       "docker",
       [
@@ -69,7 +71,9 @@ export async function startProcess(sb: Sandbox, opts: StartOptions): Promise<Man
       cwd,
       env: { ...sandboxEnv(sb), ...(opts.env ?? {}), AI_SELF_TEST_SANDBOX: sb.id },
       stdio: ["ignore", "pipe", "pipe"],
-      detached: false,
+      // Own process group, so stopProcess can signal the whole tree. Otherwise
+      // killing `sh` can leave the real program (and its port) running.
+      detached: true,
     });
   }
   const proc: ManagedProcess = {
@@ -116,14 +120,33 @@ export async function stopProcess(sb: Sandbox, id: string, forceMs = 5000): Prom
   if (sb.spec.runtime === "docker") {
     await signalInContainer(sb, id, "TERM");
   }
-  proc.child.kill("SIGTERM");
+  signalTree(sb, proc, "SIGTERM");
   const start = Date.now();
   while (proc.child.exitCode === null && Date.now() - start < forceMs) {
     await delay(100);
   }
   if (proc.child.exitCode === null) {
     if (sb.spec.runtime === "docker") await signalInContainer(sb, id, "KILL");
-    proc.child.kill("SIGKILL");
+    signalTree(sb, proc, "SIGKILL");
+  } else if (sb.spec.runtime !== "docker") {
+    // The group leader exited; make sure nothing it spawned outlives it.
+    signalTree(sb, proc, "SIGKILL");
+  }
+}
+
+function signalTree(sb: Sandbox, proc: ManagedProcess, signal: NodeJS.Signals): void {
+  if (sb.spec.runtime !== "docker" && proc.pid !== undefined) {
+    try {
+      process.kill(-proc.pid, signal);
+      return;
+    } catch {
+      /* group already gone, or not a group leader */
+    }
+  }
+  try {
+    proc.child.kill(signal);
+  } catch {
+    /* already exited */
   }
 }
 
@@ -131,7 +154,13 @@ function signalInContainer(sb: Sandbox, id: string, signal: "TERM" | "KILL"): Pr
   return new Promise((resolve) => {
     const c = spawn(
       "docker",
-      ["exec", containerName(sb), "/bin/sh", "-c", `kill -${signal} "$(cat /tmp/${id}.pid)" 2>/dev/null || true`],
+      [
+        "exec",
+        containerName(sb),
+        "/bin/sh",
+        "-c",
+        `pg="$(cat /tmp/${id}.pid 2>/dev/null)" && { kill -s ${signal} -- "-$pg" 2>/dev/null || kill -s ${signal} "$pg" 2>/dev/null; }; true`,
+      ],
       { stdio: "ignore" },
     );
     c.on("close", () => resolve());

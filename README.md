@@ -54,7 +54,13 @@ node apps/cli/dist/index.js install-config claude-code     # or: claude | cursor
 node apps/cli/dist/index.js doctor                         # checks node, docker, sandbox image, chromium, go
 ```
 
-Install the skill (Claude Code): `ln -s "$(pwd)/skills/self-test" ~/.claude/skills/self-test`. See [`docs/skill.md`](docs/skill.md).
+Install the skill where your agent discovers it:
+
+```bash
+node apps/cli/dist/index.js install-skill cursor      # or: claude | codex | agents
+```
+
+See [`docs/skill.md`](docs/skill.md).
 
 ## Running inside Docker
 
@@ -80,7 +86,7 @@ test_levels: [unit, api]          # a declared level with no step is reported no
 steps:
   - kind: test
     type: unit
-    command: node --test --test-reporter=tap "tests/*.test.js"
+    command: node --test --test-reporter=tap tests/*.test.js
     parser: tap                   # one result per test case
   - kind: program_start
     id: api

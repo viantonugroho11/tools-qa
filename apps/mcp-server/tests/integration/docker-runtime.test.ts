@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadConfig } from "../../src/config/config.js";
 import { sandboxCreate } from "../../src/tools/sandbox-create.js";
@@ -11,7 +12,18 @@ import { dockerAvailable } from "../../src/runtime/docker-runtime.js";
 import { nodeSample, prerequisite, repoRoot } from "../helpers.js";
 
 const cfg = loadConfig();
-const hasDocker = prerequisite("DOCKER", dockerAvailable());
+function imagePresent(image: string): boolean {
+  try {
+    execFileSync("docker", ["image", "inspect", image], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const daemonUp = dockerAvailable();
+// A daemon without the sandbox image (e.g. CI jobs that don't build it) cannot run these.
+const hasDocker = prerequisite("DOCKER", daemonUp && imagePresent(cfg.docker.image));
 const ids: string[] = [];
 
 afterAll(async () => {
@@ -19,7 +31,7 @@ afterAll(async () => {
 });
 
 describe("docker runtime availability guard", () => {
-  it.skipIf(hasDocker)("sandbox_create with runtime=docker fails clearly when daemon is down", async () => {
+  it.skipIf(daemonUp)("sandbox_create with runtime=docker fails clearly when daemon is down", async () => {
     await expect(sandboxCreate({ workspace: nodeSample, runtime: "docker" }, cfg)).rejects.toThrow(
       /docker daemon is unavailable/,
     );
