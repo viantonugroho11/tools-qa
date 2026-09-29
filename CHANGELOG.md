@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format loosely follows 
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-09-29
+
+Ticket-first verification, CI fixed on `main`, safer client setup. This is the first release published as a tag. `v0.3.0` was never tagged, because its GitHub Action could not install pnpm.
+
 ### Added
 - `ai-self-test run --var key=value` (repeatable) and `contract_run { vars }` override a contract's `vars`, for example to pick a free port in CI.
 - `ai-self-test install-skill <cursor|claude|codex|agents> [--copy]` installs the skill where each agent auto-discovers it. It is a symlink by default and never clobbers a foreign skill.
