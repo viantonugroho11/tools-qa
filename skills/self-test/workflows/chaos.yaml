@@ -1,0 +1,123 @@
+name: chaos
+description: |
+  Stop a dependency, check the app fails gracefully, restart it, check
+  recovery. One dependency per run; call again for each dependency.
+
+inputs:
+  workspace: { type: string }
+  dependency:
+    type: string
+    description: service name to stop (e.g. redis, postgres)
+  start_command:
+    type: string
+    description: command that starts the app under test
+  port: { type: number, default: 3000 }
+  probe_path:
+    type: string
+    description: endpoint that exercises the dependency
+  expected_degraded_status:
+    type: number
+    default: 503
+    description: status the spec requires while the dependency is down
+
+steps:
+  - id: create
+    tool: sandbox_create
+    args: { workspace: ${inputs.workspace} }
+    capture: { sandbox_id: sandbox_id }
+
+  - id: dep
+    tool: service_start
+    args: { sandbox_id: ${create.sandbox_id}, name: ${inputs.dependency} }
+
+  - id: app
+    tool: program_run
+    depends_on: [dep]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      command: ${inputs.start_command}
+      port: ${inputs.port}
+      timeout_seconds: 60
+    capture: { process_id: process_id }
+
+  - id: baseline
+    tool: http_request
+    depends_on: [app]
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: http://localhost:${inputs.port}${inputs.probe_path}
+    capture: { response: . }
+
+  - id: baseline_status
+    tool: assert
+    args: { kind: http_status, actual: ${baseline.response.status}, expected: 200 }
+
+  - id: inject
+    tool: service_stop
+    depends_on: [baseline_status]
+    args: { sandbox_id: ${create.sandbox_id}, name: ${inputs.dependency} }
+
+  - id: degraded
+    tool: http_request
+    depends_on: [inject]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: http://localhost:${inputs.port}${inputs.probe_path}
+      timeout_seconds: 30
+    capture: { response: . }
+
+  - id: degraded_status
+    tool: assert
+    on_error: continue
+    args:
+      kind: http_status
+      actual: ${degraded.response.status}
+      expected: ${inputs.expected_degraded_status}
+
+  # Always restore, even if the degraded check failed.
+  - id: restore
+    tool: service_start
+    depends_on: [degraded_status]
+    on_error: continue
+    args: { sandbox_id: ${create.sandbox_id}, name: ${inputs.dependency} }
+
+  - id: recovered
+    tool: http_request
+    depends_on: [restore]
+    on_error: continue
+    args:
+      sandbox_id: ${create.sandbox_id}
+      method: GET
+      url: http://localhost:${inputs.port}${inputs.probe_path}
+    capture: { response: . }
+
+  - id: recovered_status
+    tool: assert
+    on_error: continue
+    args: { kind: http_status, actual: ${recovered.response.status}, expected: 200 }
+
+  - id: final
+    tool: report
+    depends_on: [recovered_status]
+    args:
+      results: [${baseline_status}, ${degraded_status}, ${recovered_status}]
+      notes: |
+        Chaos: ${inputs.dependency} stopped then restarted. Report
+        time-to-fail for the degraded call and whether recovery needed
+        an app restart (it must not).
+
+  - id: stop_app
+    tool: program_stop
+    depends_on: [final]
+    on_error: continue
+    args: { sandbox_id: ${create.sandbox_id}, process_id: ${app.process_id} }
+
+  - id: destroy
+    tool: sandbox_destroy
+    depends_on: [stop_app]
+    args: { sandbox_id: ${create.sandbox_id} }
+
+final_report: ${final}

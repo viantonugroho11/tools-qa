@@ -118,7 +118,7 @@ For HTTP failures, correlate before guessing:
 
 ## Phase 6 — Adversarial
 
-For any non-trivial change, add hostile inputs. See `references/adversarial-testing.md`. At minimum try: empty, null, zero, negative, max, duplicate, malformed. For web flows: expired session, direct URL, double-submit, refresh mid-op.
+For any non-trivial change, add hostile inputs. See `references/adversarial-testing.md`. At minimum try: empty, null, zero, negative, max, duplicate, malformed. For web flows: expired session, direct URL, double-submit, refresh mid-op. Beyond hand-picked inputs: property tests for pure logic with a clear invariant ([property-based-testing.md](references/property-based-testing.md)), fuzzing for untrusted-input parsers and public APIs ([fuzz-testing.md](references/fuzz-testing.md)), fault injection when the change touches a dependency, retry or timeout ([chaos-testing.md](references/chaos-testing.md)).
 
 ## Phase 7 — Report
 
@@ -162,6 +162,7 @@ Deep dives, loaded on demand:
 - **Strategy** — [`references/test-strategy.md`](references/test-strategy.md), [`references/level-selection.md`](references/level-selection.md), [`references/test-contract.md`](references/test-contract.md)
 - **Execution** — [`references/tool-cookbook.md`](references/tool-cookbook.md), [`references/framework-adapters.md`](references/framework-adapters.md), [`references/environment.md`](references/environment.md)
 - **Kinds of testing** — [`references/e2e-testing.md`](references/e2e-testing.md), [`references/security-testing.md`](references/security-testing.md), [`references/performance-testing.md`](references/performance-testing.md), [`references/db-testing.md`](references/db-testing.md), [`references/adversarial-testing.md`](references/adversarial-testing.md), [`references/regression-testing.md`](references/regression-testing.md), [`references/regression-scope.md`](references/regression-scope.md)
+- **Random, fuzz, chaos, mutation** — [`references/property-based-testing.md`](references/property-based-testing.md), [`references/fuzz-testing.md`](references/fuzz-testing.md), [`references/chaos-testing.md`](references/chaos-testing.md), [`references/mutation-testing.md`](references/mutation-testing.md)
 - **Evidence & debugging** — [`references/evidence.md`](references/evidence.md), [`references/failure-analysis.md`](references/failure-analysis.md), [`references/browser-debugging.md`](references/browser-debugging.md), [`references/nondeterminism.md`](references/nondeterminism.md)
 - **Discipline** — [`references/anti-patterns.md`](references/anti-patterns.md), [`references/scope-discipline.md`](references/scope-discipline.md), [`references/exit-criteria.md`](references/exit-criteria.md), [`references/output-style.md`](references/output-style.md), [`references/reporting.md`](references/reporting.md)
 - **Failure modes** — [`references/tool-not-available.md`](references/tool-not-available.md), [`references/human-escalation.md`](references/human-escalation.md), [`references/memory-hooks.md`](references/memory-hooks.md)
@@ -205,3 +206,4 @@ See [`workflows/README.md`](workflows/README.md) for the format. Ready-made:
 - [`workflows/security-pass.yaml`](workflows/security-pass.yaml)
 - [`workflows/flake-hunt.yaml`](workflows/flake-hunt.yaml)
 - [`workflows/ci-mirror.yaml`](workflows/ci-mirror.yaml)
+- [`workflows/chaos.yaml`](workflows/chaos.yaml)

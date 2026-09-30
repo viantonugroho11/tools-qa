@@ -17,6 +17,7 @@ All notable changes to this project are documented here. Format loosely follows 
 - AC may carry an `llm_judgment` from `semantic_evaluate` for narrative criteria. It never makes an AC pass by itself (`manual`), and a `fail`/`unclear` verdict on top of passing checks makes the AC `unknown` (#14).
 
 ### Documentation
+- Skill: references for property-based (random) testing, fuzzing, chaos / fault injection and mutation testing; concrete concurrency / race procedure in `adversarial-testing.md`; new `workflows/chaos.yaml` (stop dependency → assert degraded → restart → assert recovery).
 - How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).
 
 ## [0.3.0] — 2026-09-28
