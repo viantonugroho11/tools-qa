@@ -29,6 +29,7 @@ Ticket-first verification, CI fixed on `main`, safer client setup. This is the f
 - `install-config` wrote a bare `"node"` command. GUI clients such as Cursor and Claude Desktop do not load the shell PATH, so nvm/asdf/volta installs were not found. It now writes the absolute Node path.
 
 ### Documentation
+- Skill: references for property-based (random) testing, fuzzing, chaos / fault injection and mutation testing; concrete concurrency / race procedure in `adversarial-testing.md`; new `workflows/chaos.yaml` (stop dependency → assert degraded → restart → assert recovery).
 - How to choose between `browser_run` and the project's Playwright suite, where each browser runs (host vs sandbox vs MCP image), and what to report: runner, port/base URL, stubbed services (#11).
 
 ## [0.3.0] — 2026-09-28

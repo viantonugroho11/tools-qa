@@ -40,3 +40,4 @@ The current MCP server doesn't execute workflows directly — the agent reads a 
 - `security-pass.yaml` — auth + authz + injection + secrets + CVE scan.
 - `flake-hunt.yaml` — deterministic repro of an intermittent failure.
 - `ci-mirror.yaml` — replay the exact steps the repo's CI runs.
+- `chaos.yaml` — stop a dependency, assert graceful degradation, restart it, assert recovery.
